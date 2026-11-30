@@ -88,12 +88,12 @@ object LiquidGlassShader {
             float2 lens = coord - float2(p.x * 0.16, p.y * 0.035) + offset;
             half4 center = image.eval(lens);
             float blur = clamp(size.x * 0.018, 1.0, 4.0);
-            half4 softened = (image.eval(lens + float2(blur, blur)) + image.eval(lens - float2(blur, blur))) * half(0.5);
-            color = mix(center, softened, half(0.40));
-            if (band > 0.12) {
-                color.r = mix(color.r, image.eval(lens + offset * dispersion).r, half(band));
-                color.b = mix(color.b, image.eval(lens - offset * dispersion).b, half(band));
-            }
+            // Two samples instead of up to five. Retain the refractive lens,
+            // with a subtle softened sample and restrained chromatic tint.
+            half4 softened = image.eval(lens + float2(blur, -blur));
+            color = mix(center, softened, half(0.25));
+            color.r = mix(color.r, softened.r, half(dispersion * band));
+            color.b = mix(color.b, softened.b, half(dispersion * band));
             half luma = dot(color.rgb, half3(0.2126, 0.7152, 0.0722));
             color.rgb = clamp(mix(half3(luma), color.rgb, half(saturation)), 0.0, 1.0);
             color.rgb = mix(color.rgb, half3(dim.rgb), half(dim.a));

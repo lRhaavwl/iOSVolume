@@ -186,6 +186,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var oldTranslationZ = 0f
     private var oldOutline: android.view.ViewOutlineProvider? = null
     private var oldClipToOutline = false
+    private var lastCaptureStart = 0L
+    private var lastPinnedAt = 0L
+    private var savedNativeTransform: FloatArray? = null
     private var hasBackdrop = false
     private var closing = false
     private var oldForeground: android.graphics.drawable.Drawable? = null
@@ -260,7 +263,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         }
     }
     private val hideStock = ViewTreeObserver.OnPreDrawListener {
-        if (committed && !closed) suppressNative()
+        if (committed && !closed) {
+            suppressNative()
+            pinWindow()
+        }
         true
     }
     private var decor: FrameLayout? = null
@@ -374,10 +380,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun capture() {
         if (closed || closing || pending || !committed) return
-        if (hasBackdrop && capsule?.isAdjusting() == true) {
-            main.postDelayed(tick, 90L)
-            return
-        }
+        // One capture at a time, paced by elapsed time instead of waiting 100 ms
+        // after every callback. Spring geometry is always display-vsync driven.
+        val now = SystemClock.uptimeMillis()
+        val interval = if (capsule?.isAdjusting() == true) 33L else 17L
+        val wait = interval-(now-lastCaptureStart)
+        if (wait>0L) { main.postDelayed(tick,wait); return }
+        lastCaptureStart=now
         try {
             if (!dialog.isShowing) { close(); return }
             if (!mediaOnly()) { main.postDelayed(tick,100L); return }
@@ -391,7 +400,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val r = Rect(loc[0], loc[1] + px(8f), loc[0] + px(94f), loc[1] + px(225f))
             r.inset(-px(16f), -px(16f)); if (!r.intersect(bounds)) { close(); return }
             val display = root.display?.displayId ?: 0
-            pending = true; val id = ++serial; val scale = .55f
+            pending = true; val id = ++serial; val scale = .50f
             main.postDelayed({ if (!closed && pending && id == serial) { pending = false; serial++; retry() } }, 350L)
             worker.post {
                 val started = ScreenCaptureBridge.capture(display, r, scale, arrayOf(surface), true) { bitmap ->
@@ -414,7 +423,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             capsule?.setBackdrop(bitmap, source, bitmap.width.toFloat()/source.width(), bitmap.height.toFloat()/source.height())
                             hasBackdrop = true
                             misses = 0
-                            main.postDelayed(tick, 100L)
+                            val period = if (capsule?.isAdjusting() == true) 33L else 17L
+                            main.postDelayed(tick,(period-(SystemClock.uptimeMillis()-lastCaptureStart)).coerceAtLeast(1L))
                         } catch (e: Throwable) { Log.e("iOSVolume", "Rendering setup failed", e); close() }
                     }
                 }
@@ -446,6 +456,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         oldForeground = root.foreground
         oldBlurRadius = (w.call("getBackgroundBlurRadius") as? Int) ?: (w.field("mBackgroundBlurRadius") as? Int)
         oldPadding = intArrayOf(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom)
+        savedNativeTransform = floatArrayOf(root.translationX,root.translationY,root.scaleX,root.scaleY,root.alpha)
         decor = root
         installed = true
         root.setPadding(0,0,0,0)
@@ -461,7 +472,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             dimAmount = 0f
             flags = flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
             setBlurBehindRadius(0)
+            windowAnimations = 0
         }
+        // Cancel only this dialog's decor property animation; do not touch global SystemUI animations.
+        root.animate().cancel()
+        root.translationX=0f; root.translationY=0f; root.scaleX=1f; root.scaleY=1f
+        root.alpha=1f
         main.postDelayed(readinessTimeout, 650L)
         v.open(pressCount >= 2)
         v.setPressCount(pressCount)
@@ -482,7 +498,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if (window?.attributes?.width != px(100f) || window?.attributes?.height != px(230f)) return
         try {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            if (oldBlurRadius != null) window?.setBackgroundBlurRadius(0)
+            window?.setBackgroundBlurRadius(0)
             root.background = null
             root.foreground = null
             root.elevation = 0f
@@ -493,12 +509,39 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             committed = true
             v.markHandedOff()
             suppressNative()
+            pinWindow()
             root.viewTreeObserver.addOnPreDrawListener(hideStock)
             main.removeCallbacks(readinessTimeout)
             // Never sample the native panel during the initial handoff.
             main.postDelayed(tick, 48L)
             Log.i("iOSVolume", "Visible capsule confirmed; starting glass capture")
         } catch (e: Throwable) { Log.e("iOSVolume", "Handoff failed", e); close() }
+    }
+    private fun pinWindow() {
+        val w=window ?: return
+        val root=decor ?: return
+        // Samsung can rewrite window flags/position on state changes and during dismiss.
+        // Keep the custom window in the chosen location and keep native blur disabled.
+        root.translationX=0f; root.translationY=0f; root.scaleX=1f; root.scaleY=1f
+        root.alpha=1f
+        val now=SystemClock.uptimeMillis()
+        if (now-lastPinnedAt<16L) return
+        lastPinnedAt=now
+        val bounds=(dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+        val target=planned()
+        val a=w.attributes
+        val clear=WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        if(a.gravity != (Gravity.TOP or Gravity.LEFT) || a.x!=target.left-bounds.left || a.y!=target.top-bounds.top ||
+            a.width!=px(100f) || a.height!=px(230f) || a.flags and clear != 0 || a.windowAnimations!=0 || a.dimAmount!=0f || a.blurBehindRadius!=0) {
+            w.attributes=WindowManager.LayoutParams().apply {
+                copyFrom(a); gravity=Gravity.TOP or Gravity.LEFT
+                x=target.left-bounds.left; y=target.top-bounds.top
+                width=px(100f); height=px(230f)
+                flags=flags and clear.inv(); dimAmount=0f; setBlurBehindRadius(0); windowAnimations=0
+            }
+        }
+        val radius=(w.call("getBackgroundBlurRadius") as? Int) ?: (w.field("mBackgroundBlurRadius") as? Int)
+        if(radius!=null && radius!=0) w.setBackgroundBlurRadius(0)
     }
     private fun suppressNative() {
         val root = decor ?: return
@@ -539,7 +582,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         originals.forEach { (v, state) -> v.alpha = state.alpha; v.visibility = state.visibility }; originals.clear()
         if (installed) {
             runCatching { if (committed) { window?.setBackgroundDrawable(oldBackground); decor?.background = oldBackground; decor?.foreground = oldForeground; decor?.elevation = oldElevation; decor?.translationZ = oldTranslationZ; decor?.outlineProvider = oldOutline; decor?.clipToOutline = oldClipToOutline; oldBlurRadius?.let { window?.setBackgroundBlurRadius(it) }; oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) } } }
-            runCatching { oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) }; oldAttrs?.let { window?.attributes = it } }
+            runCatching {
+                oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) }
+                savedNativeTransform?.let { a -> decor?.let { r -> r.translationX=a[0]; r.translationY=a[1]; r.scaleX=a[2]; r.scaleY=a[3]; r.alpha=a[4] } }
+                oldAttrs?.let { window?.attributes = it }
+            }
             decor?.requestLayout(); decor?.invalidate()
         }
         installed = false; committed = false; decor = null

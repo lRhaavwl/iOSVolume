@@ -63,7 +63,11 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var downY = 0f
     private var downLevel = 0f
     private var hasDragged = false
-    init { isClickable = true; contentDescription = "Media volume"; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES }
+    init {
+        isClickable = true; contentDescription = "Media volume"; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        // API 35+ per-view refresh request, optional on vendor builds.
+        runCatching { View::class.java.getMethod("setRequestedFrameRate",Float::class.javaPrimitiveType).invoke(this,120f) }
+    }
     private fun dp(v: Float) = v * d
     private fun lerp(a: Float,b: Float,t: Float) = a + (b-a)*t
     fun setBackdrop(bitmap: Bitmap, rect: Rect, sampleScale: Float, sampleScaleY: Float) {
@@ -162,15 +166,15 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val progress = level.coerceIn(0f,1f)
         val expansion = t.coerceIn(0f,1f)
         // Compact state is a rounded glass tab, partially tucked into the edge.
-        val w = dp(lerp(8f,58f,t) - 1.4f*abs(elastic)*expansion) * lerp(.90f,1f,vis)
-        val baseH = dp(lerp(108f,166f,t) + 7f*progress*expansion)
-        val fromEdge = dp(lerp(5f,43f,t)) - (1f-vis)*dp(80f)
+        val w = dp(lerp(10f,58f,t) - 1.4f*abs(elastic)*expansion) * lerp(.96f,1f,vis)
+        val baseH = dp(lerp(124f,166f,t) + 7f*progress*expansion)
+        val fromEdge = dp(lerp(7f,43f,t)) - (1f-vis)*dp(80f)
         val centerX = if (rightSide) width-fromEdge else fromEdge
         // Both directions elongate the capsule; downward feedback no longer shortens it.
         val strength = lerp(.22f,1f,expansion)
         val up = max(elastic,0f)*dp(17f)*strength
         val down = max(-elastic,0f)*dp(17f)*strength
-        val anchor = dp(lerp(170f,198f,expansion))
+        val anchor = dp(lerp(177f,198f,expansion))
         val bottom = anchor+down
         val top = anchor-baseH-up
         shape.set(centerX-w*.5f,top,centerX+w*.5f,bottom)
@@ -184,6 +188,10 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         }
         val saved = c.save()
         c.clipPath(clip)
+        val fillTop = shape.bottom - h*progress
+        val glassClip=c.save()
+        // Do not run the costly refraction shader under the opaque white fill.
+        c.clipRect(shape.left,shape.top,shape.right,fillTop)
         p.style=Paint.Style.FILL
         if (shader != null) {
             val oldX = loc[0]; val oldY = loc[1]
@@ -206,11 +214,11 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             p.shader=null; p.color=Color.argb((vis*92).toInt(),55,50,48)
         }
         c.drawRoundRect(shape,radius,radius,p); p.shader=null
-        val fillTop = shape.bottom - h*level.coerceIn(0f,1f)
+        c.restoreToCount(glassClip)
         p.color=Color.argb((vis*255).toInt(),250,250,248)
         c.drawRect(shape.left,fillTop,shape.right,shape.bottom,p)
         c.restoreToCount(saved)
-        p.style=Paint.Style.STROKE; p.strokeWidth=dp(.7f)
+        p.style=Paint.Style.STROKE; p.strokeWidth=dp(lerp(.48f,.7f,expansion))
         p.color=Color.WHITE; p.shader=rimShader; p.alpha=(vis*255).toInt()
         c.drawRoundRect(shape,radius,radius,p); p.shader=null; p.style=Paint.Style.FILL
         lastShape.set(shape)
