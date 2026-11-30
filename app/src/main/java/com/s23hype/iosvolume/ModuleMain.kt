@@ -11,6 +11,8 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
+import android.view.ViewTreeObserver
 import android.util.Log
 import android.view.Gravity
 import android.view.SurfaceControl
@@ -75,11 +77,28 @@ private class VolumeSession(private val dialog: Dialog) {
     private val main = Handler(Looper.getMainLooper())
     private val window = dialog.window
     private val audio = dialog.context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     private val density = dialog.context.resources.displayMetrics.density
     private val keyguard = dialog.context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     private var oldAttrs: WindowManager.LayoutParams? = null
     private var oldBackground: android.graphics.drawable.Drawable? = null
-    private val originals = mutableListOf<Pair<View, Float>>()
+    private val originals = java.util.IdentityHashMap<View, Float>()
+    private var hasBackdrop = false
+    private var startedAt = 0L
+    private var oldPadding: IntArray? = null
+    private var lastObserved = -1
+    private val prepare = Runnable { preparePanel() }
+    private val sampleVolume = object : Runnable {
+        override fun run() {
+            if (closed || !installed) return
+            updateVolume()
+            main.postDelayed(this, 48L)
+        }
+    }
+    private val hideStock = ViewTreeObserver.OnPreDrawListener {
+        if (committed && !closed) suppressNative()
+        true
+    }
     private var decor: FrameLayout? = null
     private var capsule: CapsuleView? = null
     private var closed = false
@@ -99,24 +118,44 @@ private class VolumeSession(private val dialog: Dialog) {
         if (state.call("isExpanded") == true || state.call("isDualAudio") == true || panel.field("isDualViewEnabled") == true || panel.field("isLockscreen") == true) return false
         return dialog.context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
     }
-    fun begin() { main.post {
-        if (closed) return@post
-        if (mediaOnly()) {
-            Log.d("iOSVolume", "Starting media panel capture")
-            capture()
-        } else Log.d("iOSVolume", "Stock panel: unsupported state")
-    } }
+    fun begin() {
+        startedAt = SystemClock.uptimeMillis()
+        main.post(prepare)
+    }
+    private fun preparePanel() {
+        if (closed || installed) return
+        try {
+            val root = window?.decorView as? FrameLayout
+            if (dialog.isShowing && mediaOnly() && root != null && root.isAttachedToWindow && root.width > 0 && root.height > 0) {
+                Log.d("iOSVolume", "Preparing capsule immediately")
+                install(root)
+                return
+            }
+            if (SystemClock.uptimeMillis() - startedAt < 650L) main.postDelayed(prepare, 16L)
+        } catch (e: Throwable) { Log.e("iOSVolume", "Prepare failed", e); close() }
+    }
     fun sync() {
         if (closed) return
-        if (!mediaOnly()) { if (installed || pending) close(); return }
-        capsule?.setVolume(volume())
-        if (!installed && !pending && misses == 0) main.post(tick)
+        if (!installed) { main.removeCallbacks(prepare); main.post(prepare); return }
+        if (!mediaOnly()) { close(); return }
+        updateVolume()
     }
-    private fun volume() = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    private fun updateVolume() {
+        try {
+            val current = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (current != lastObserved) {
+                lastObserved = current
+                capsule?.setVolume(current.toFloat() / maxVolume)
+            }
+        } catch (e: Throwable) { Log.e("iOSVolume", "Volume update", e) }
+    }
+    private fun volume() = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
     private fun adjust(value: Float) {
-        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        val level = (value.coerceIn(0f, 1f) * max + .5f).toInt()
-        if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) != level) audio.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
+        val level = (value.coerceIn(0f, 1f) * maxVolume + .5f).toInt()
+        if (lastObserved != level) {
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
+            lastObserved = level
+        }
     }
     private fun planned(): Rect {
         val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
@@ -124,19 +163,23 @@ private class VolumeSession(private val dialog: Dialog) {
         return Rect(bounds.left, top, bounds.left + px(100f), top + px(230f))
     }
     private fun capture() {
-        if (closed || pending) return
+        if (closed || pending || !committed) return
+        if (hasBackdrop && capsule?.isAdjusting() == true) {
+            main.postDelayed(tick, 100L)
+            return
+        }
         try {
             if (!dialog.isShowing || !mediaOnly() || !ScreenCaptureBridge.isAvailable) { close(); return }
             val root = window?.decorView as? FrameLayout ?: run { close(); return }
             val surface = root.call("getViewRootImpl").call("getSurfaceControl") as? SurfaceControl
             if (surface == null || !surface.isValid) { retry(); return }
-            val r = planned()
             val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
-            val loc = IntArray(2)
-            if (installed) { root.getLocationOnScreen(loc); r.set(loc[0], loc[1], loc[0] + root.width, loc[1] + root.height) }
-            r.inset(-px(22f), -px(22f)); if (!r.intersect(bounds)) { close(); return }
+            val loc = IntArray(2); root.getLocationOnScreen(loc)
+            // Only capture the small capsule region, not the entire dialog.
+            val r = Rect(loc[0], loc[1] + px(8f), loc[0] + px(94f), loc[1] + px(225f))
+            r.inset(-px(16f), -px(16f)); if (!r.intersect(bounds)) { close(); return }
             val display = root.display?.displayId ?: 0
-            pending = true; val id = ++serial; val scale = .75f
+            pending = true; val id = ++serial; val scale = .50f
             main.postDelayed({ if (!closed && pending && id == serial) { pending = false; serial++; retry() } }, 350L)
             worker.post {
                 val started = ScreenCaptureBridge.capture(display, r, scale, arrayOf(surface), true) { bitmap ->
@@ -146,10 +189,11 @@ private class VolumeSession(private val dialog: Dialog) {
                         if (bitmap == null || bitmap.width < 2 || bitmap.height < 2) { retry(); return@post }
                         try {
                             if (!mediaOnly() || !dialog.isShowing) { close(); return@post }
-                            if (!installed) install(root)
+                            if (!committed || !installed) return@post
                             capsule?.setBackdrop(bitmap, r, scale)
+                            hasBackdrop = true
                             misses = 0
-                            main.postDelayed(tick, 33L)
+                            main.postDelayed(tick, 160L)
                         } catch (e: Throwable) { Log.e("iOSVolume", "Rendering setup failed", e); close() }
                     }
                 }
@@ -158,14 +202,15 @@ private class VolumeSession(private val dialog: Dialog) {
         } catch (e: Throwable) { Log.e("iOSVolume", "Capture failed", e); close() }
     }
     private fun retry() {
-        if (++misses >= 3) { Log.w("iOSVolume", "Capture unavailable; keeping stock panel"); close() }
-        else main.postDelayed(tick, 50L)
+        if (++misses >= 3 && !hasBackdrop) { Log.w("iOSVolume", "Capture unavailable; restoring stock panel"); close() }
+        else main.postDelayed(tick, if (hasBackdrop) 300L else 45L)
     }
     private fun install(root: FrameLayout) {
         val w = window ?: error("No volume window")
         val v = CapsuleView(dialog.context, volume(), ::adjust, ::close, ::confirmFrame)
         oldAttrs = WindowManager.LayoutParams().apply { copyFrom(w.attributes) }
         oldBackground = root.background
+        oldPadding = intArrayOf(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom)
         decor = root
         installed = true
         root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -179,6 +224,7 @@ private class VolumeSession(private val dialog: Dialog) {
         }
         main.postDelayed(readinessTimeout, 400L)
         v.open()
+        main.post(sampleVolume)
     }
     private fun confirmFrame() {
         if (closed || committed) return
@@ -187,24 +233,35 @@ private class VolumeSession(private val dialog: Dialog) {
         val visible = Rect()
         if (!dialog.isShowing || !mediaOnly() || !v.isShown || !v.getGlobalVisibleRect(visible)
             || visible.width() < px(76f) || visible.height() < px(205f)
-            || root.alpha < .95f || root.width < px(76f) || root.height < px(205f)) return
+            || root.alpha < .50f || root.width < px(76f) || root.height < px(205f)) return
         // If Samsung moved or resized the dialog again, abort instead of hiding its UI.
         val screen = IntArray(2); root.getLocationOnScreen(screen)
         val target = planned()
         if (kotlin.math.abs(screen[0] - target.left) > px(24f) ||
             kotlin.math.abs(screen[1] - target.top) > px(48f)) return
         try {
-            for (i in 0 until root.childCount) {
-                val child = root.getChildAt(i)
-                if (child === v) continue
-                originals.add(child to child.alpha)
-                child.alpha = 0f
-            }
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            root.background = null
+            root.setPadding(0, 0, 0, 0)
             committed = true
+            suppressNative()
+            root.viewTreeObserver.addOnPreDrawListener(hideStock)
             main.removeCallbacks(readinessTimeout)
-            Log.i("iOSVolume", "Visible glass frame confirmed; native panel handed off")
+            // Never sample the native panel during the initial handoff.
+            main.postDelayed(tick, 48L)
+            Log.i("iOSVolume", "Visible capsule confirmed; starting glass capture")
         } catch (e: Throwable) { Log.e("iOSVolume", "Handoff failed", e); close() }
+    }
+    private fun suppressNative() {
+        val root = decor ?: return
+        val v = capsule ?: return
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i)
+            if (child === v) continue
+            if (!originals.containsKey(child)) originals[child] = child.alpha
+            if (child.alpha != 0f) child.alpha = 0f
+        }
+        if (root.background != null) root.background = null
     }
     fun touch(event: android.view.MotionEvent): Boolean {
         val v = capsule ?: return false
@@ -214,11 +271,12 @@ private class VolumeSession(private val dialog: Dialog) {
     fun animateClose() { if (committed) capsule?.collapse() else close() }
     fun close() {
         if (closed) return
-        closed = true; pending = false; serial++; main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout)
+        closed = true; pending = false; serial++; main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume)
+        runCatching { decor?.viewTreeObserver?.removeOnPreDrawListener(hideStock) }
         capsule?.dispose(); capsule?.let { decor?.removeView(it) }; capsule = null
         originals.forEach { (v, alpha) -> v.alpha = alpha }; originals.clear()
         if (installed) {
-            runCatching { if (committed) window?.setBackgroundDrawable(oldBackground) }
+            runCatching { if (committed) { window?.setBackgroundDrawable(oldBackground); decor?.background = oldBackground; oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) } } }
             runCatching { oldAttrs?.let { window?.attributes = it } }
             decor?.requestLayout(); decor?.invalidate()
         }
