@@ -1,188 +1,384 @@
 package com.s23hype.iosvolume
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.os.Bundle
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.animation.PathInterpolator
 import android.widget.*
+import kotlin.math.*
 
 class MainActivity : Activity() {
     private lateinit var preview: PositionPreview
-    private lateinit var left: Button
-    private lateinit var right: Button
+    private lateinit var side: GlassChoice
+    private lateinit var themeChoice: GlassChoice
+    private lateinit var startup: GlassChoice
+    private lateinit var motion: GlassChoice
     private lateinit var height: SeekBar
     private lateinit var cyan: Switch
-    private lateinit var motion: RadioGroup
-    private lateinit var startup: RadioGroup
-    private lateinit var appsEnabled:Switch
-    private lateinit var chooseApps:Button
-    private lateinit var themes:RadioGroup
-    private lateinit var body:LinearLayout
+    private lateinit var appsEnabled: Switch
+    private lateinit var chooseApps: Button
+    private lateinit var body: LinearLayout
+    private lateinit var atmosphere: SettingsAtmosphere
     private val panels=mutableListOf<LinearLayout>()
     private var blurListener:java.util.function.Consumer<Boolean>?=null
     private var blurSupported=false
-    private var state = VolumeSettings()
-    private var updating = false
-    private fun dp(v: Int) = (v*resources.displayMetrics.density+.5f).toInt()
-    private fun update(next: VolumeSettings) {
-        state=next
-        VolumeSettings.save(this,state)
-        render()
+    private var settings=VolumeSettings()
+    private var updating=false
+    private var themeBlend=0f
+    private var themeAnimator:ValueAnimator?=null
+    private var entrancePlayed=false
+    private fun dp(v:Int)=(v*resources.displayMetrics.density+.5f).toInt()
+    private fun update(next:VolumeSettings,animate:Boolean=true){
+        if(next==settings)return
+        val changedTheme=next.theme!=settings.theme
+        settings=next
+        VolumeSettings.save(this,settings)
+        render(animate)
+        if(changedTheme)animateTheme(settings.theme.toFloat())
     }
-    private fun panelBackground():android.graphics.drawable.GradientDrawable =
-        android.graphics.drawable.GradientDrawable().apply{
-            cornerRadius=dp(23).toFloat()
-            setColor(if(state.theme==0)0x35dce5f3 else 0x170d1724)
-            if(state.theme==0)setStroke(dp(1),0x38ffffff)
+    private fun panelBackground():GradientDrawable {
+        val blend=themeBlend.coerceIn(0f,1f)
+        val fill=Color.argb((34-17*blend).toInt(),230,238,250)
+        val border=Color.argb((42*(1f-blend)).toInt(),240,248,255)
+        return GradientDrawable().apply{
+            cornerRadius=dp(24).toFloat();setColor(fill)
+            setStroke(dp(1),border)
         }
+    }
     private fun applyTheme(){
-        val frosted=state.theme==0
-        body.background=android.graphics.drawable.ColorDrawable(if(blurSupported)Color.TRANSPARENT else 0xff111722.toInt())
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(if(blurSupported) (if(frosted)0x99303946.toInt() else 0x77202b38) else 0xff111722.toInt()))
-        runCatching{window.setBackgroundBlurRadius(if(blurSupported)dp(if(frosted)30 else 24)else 0)}
+        val t=themeBlend.coerceIn(0f,1f)
+        val color=Color.argb(if(blurSupported)(125-34*t).toInt() else 255,17,23,35)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color))
+        atmosphere.setMaterial(t,blurSupported)
         panels.forEach{it.background=panelBackground()}
+        themeChoice.material=t;side.material=t;startup.material=t;motion.material=t
     }
-    override fun onDestroy(){
-        blurListener?.let{runCatching{windowManager.removeCrossWindowBlurEnabledListener(it)}}
-        super.onDestroy()
+    private fun animateTheme(target:Float){
+        themeAnimator?.cancel()
+        themeAnimator=ValueAnimator.ofFloat(themeBlend,target).apply{
+            duration=360;interpolator=PathInterpolator(.22f,.72f,.25f,1f)
+            addUpdateListener{themeBlend=it.animatedValue as Float;applyTheme()}
+            start()
+        }
+        runCatching{window.setBackgroundBlurRadius(if(blurSupported)dp(if(settings.theme==0)30 else 24)else 0)}
     }
-    private fun render() {
+    private fun render(animate:Boolean=true){
         updating=true
-        left.alpha=if(state.right) .55f else 1f
-        right.alpha=if(state.right) 1f else .55f
-        height.progress=(state.height*100).toInt()
-        cyan.isChecked=state.cyan
-        motion.check(4100+state.motion)
-        startup.check(if(state.thinFirst)4200 else 4201)
-        appsEnabled.isChecked=state.appVolume
-        chooseApps.isEnabled=state.appVolume
-        chooseApps.text="Choose apps (${state.appPackages.size})"
-        themes.check(4300+state.theme)
-        applyTheme()
-        preview.state=state; preview.invalidate()
+        side.select(if(settings.right)1 else 0,animate)
+        themeChoice.select(settings.theme,animate)
+        startup.select(if(settings.thinFirst)0 else 1,animate)
+        motion.select(settings.motion,animate)
+        if(height.progress!=(settings.height*100).toInt())height.progress=(settings.height*100).toInt()
+        cyan.isChecked=settings.cyan
+        appsEnabled.isChecked=settings.appVolume
+        chooseApps.isEnabled=settings.appVolume
+        chooseApps.alpha=if(settings.appVolume)1f else .45f
+        chooseApps.text="Choose apps · ${settings.appPackages.size}"
+        preview.applySettings(settings,animate)
         updating=false
     }
     private fun pickApps(){
         val intent=android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
         val apps=packageManager.queryIntentActivities(intent,0).distinctBy{it.activityInfo.packageName}
             .filter{it.activityInfo.packageName!=packageName}.sortedBy{it.loadLabel(packageManager).toString().lowercase()}
-        val selected=state.appPackages.toMutableSet()
+        val selected=settings.appPackages.toMutableSet()
         android.app.AlertDialog.Builder(this).setTitle("Individual app volume")
             .setMultiChoiceItems(apps.map{it.loadLabel(packageManager).toString()}.toTypedArray(),BooleanArray(apps.size){apps[it].activityInfo.packageName in selected}){_,i,checked->
                 val pkg=apps[i].activityInfo.packageName
-                if(checked)selected.add(pkg) else selected.remove(pkg)
-            }.setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->update(state.copy(appPackages=selected.toSet()))}.show()
+                if(checked)selected.add(pkg)else selected.remove(pkg)
+            }.setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->update(settings.copy(appPackages=selected.toSet()))}.show()
     }
-    override fun onCreate(savedInstanceState: Bundle?) {
+    private fun text(label:String,size:Float,color:Int=Color.WHITE,medium:Boolean=false)=TextView(this).apply{
+        text=label;textSize=size;setTextColor(color)
+        typeface=Typeface.create(if(medium)"sans-serif-medium" else "sans-serif",Typeface.NORMAL)
+    }
+    private fun section(title:String):LinearLayout{
+        val group=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(15),dp(16),dp(15))
+        }
+        panels.add(group)
+        body.addView(group,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+        group.addView(text(title,17f,Color.WHITE,true),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(12)})
+        return group
+    }
+    private fun action(label:String,onClick:()->Unit)=Button(this).apply{
+        text=label;isAllCaps=false;textSize=14f;setTextColor(Color.WHITE)
+        minHeight=0;minimumHeight=0;setPadding(dp(14),0,dp(14),0)
+        val bg=GradientDrawable().apply{cornerRadius=dp(15).toFloat();setColor(0x24dceaff)}
+        background=RippleDrawable(ColorStateList.valueOf(0x30ffffff),bg,null)
+        setOnClickListener{performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);onClick()}
+    }
+    override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
-        state=VolumeSettings.local(this)
-        window.statusBarColor=Color.TRANSPARENT; window.navigationBarColor=Color.TRANSPARENT
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        settings=VolumeSettings.local(this);themeBlend=settings.theme.toFloat()
+        window.statusBarColor=Color.TRANSPARENT;window.navigationBarColor=Color.TRANSPARENT
+        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        window.decorView.systemUiVisibility=0
         blurSupported=runCatching{windowManager.isCrossWindowBlurEnabled}.getOrDefault(false)
-        val scroll=ScrollView(this)
-        body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(22),dp(36),dp(22),dp(24)) }
-        fun text(t: String, size: Float, color: Int=Color.WHITE): TextView = TextView(this).apply { text=t; textSize=size; setTextColor(color) }
-        body.addView(text("iOSVolume",30f).apply{typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)})
-        val themePanel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(12),dp(16),dp(12))}
-        panels.add(themePanel)
-        body.addView(themePanel,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(18);bottomMargin=dp(20)})
-        themePanel.addView(text("Glass theme",18f))
-        themes=RadioGroup(this).apply{
-            orientation=RadioGroup.VERTICAL
-            listOf("Frosted Glass","Live Blur").forEachIndexed{i,title->
-                addView(RadioButton(this@MainActivity).apply{id=4300+i;text=title;setTextColor(Color.WHITE)})
-            }
-            setOnCheckedChangeListener{_,id->if(!updating && id in 4300..4301)update(state.copy(theme=id-4300))}
+        val root=FrameLayout(this)
+        atmosphere=SettingsAtmosphere(this)
+        root.addView(atmosphere,FrameLayout.LayoutParams(-1,-1))
+        val scroll=ScrollView(this).apply{isFillViewport=true;isVerticalScrollBarEnabled=false;clipToPadding=false}
+        body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(20),dp(20),dp(24))}
+        scroll.addView(body,ScrollView.LayoutParams(-1,-2));root.addView(scroll,FrameLayout.LayoutParams(-1,-1))
+        root.setOnApplyWindowInsetsListener{_,insets->
+            val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            body.setPadding(dp(20)+bars.left,dp(20)+bars.top,dp(20)+bars.right,dp(24)+bars.bottom)
+            insets
         }
-        themePanel.addView(themes)
-        themePanel.addView(text("Applies to settings and both volume menus.",13f,0xffd0d5df.toInt()))
-        body.addView(text("Position",17f))
-        preview=PositionPreview(this) { update(it) }
-        body.addView(preview,LinearLayout.LayoutParams(-1,dp(270)))
-        body.addView(text("Drag the capsule to either edge and choose its height.",13f,0xffaaaaaa.toInt()))
-        val row=LinearLayout(this)
-        left=Button(this).apply { text="Left"; setOnClickListener { update(state.copy(right=false)) } }
-        right=Button(this).apply { text="Right"; setOnClickListener { update(state.copy(right=true)) } }
-        row.addView(left,LinearLayout.LayoutParams(0,dp(52),1f)); row.addView(right,LinearLayout.LayoutParams(0,dp(52),1f)); body.addView(row)
-        body.addView(text("Vertical position",16f))
-        height=SeekBar(this).apply { max=100; contentDescription="Vertical position"; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean) { if(fromUser&&!updating) update(state.copy(height=progress/100f)) }
-            override fun onStartTrackingTouch(bar:SeekBar?) {}
-            override fun onStopTrackingTouch(bar:SeekBar?) {}
-        }) }
-        body.addView(height)
-        cyan=Switch(this).apply { text="Cyan speaker icon"; setTextColor(Color.WHITE); setOnCheckedChangeListener { _,checked -> if(!updating) update(state.copy(cyan=checked)) } }
-        body.addView(cyan)
-        body.addView(text("First volume bar",18f))
-        startup=RadioGroup(this).apply {
-            orientation=RadioGroup.VERTICAL
-            listOf("Thin bar first", "Full bar first (iOS behavior)").forEachIndexed { i,title ->
-                addView(RadioButton(this@MainActivity).apply { id=4200+i;text=title;setTextColor(Color.WHITE) })
-            }
-            setOnCheckedChangeListener { _,id -> if(!updating && id in 4200..4201)update(state.copy(thinFirst=id==4200)) }
+        val header=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+        val titles=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        titles.addView(text("iOSVolume",32f,Color.WHITE,true))
+        titles.addView(text("s23_hype",12f,0xffaebaca.toInt()))
+        header.addView(titles,LinearLayout.LayoutParams(0,-2,1f))
+        val badge=text("ALPHA",10f,0xffd5e5ff.toInt(),true).apply{
+            setPadding(dp(10),dp(7),dp(10),dp(7));background=GradientDrawable().apply{cornerRadius=dp(16).toFloat();setColor(0x25a3c8ff)}
         }
-        body.addView(startup)
-        body.addView(text("Full bar first: the next volume-button press shrinks it to the edge. Tap the thin bar to expand.",13f,0xffaaaaaa.toInt()))
-        body.addView(text("Volume animation",18f))
-        motion=RadioGroup(this).apply {
-            orientation=RadioGroup.VERTICAL
-            listOf("Classic", "Liquid wave", "Liquid wave + particles").forEachIndexed { i, title ->
-                addView(RadioButton(this@MainActivity).apply { id=4100+i; text=title; setTextColor(Color.WHITE) })
-            }
-            setOnCheckedChangeListener { _, id -> if(!updating && id in 4100..4102) update(state.copy(motion=id-4100)) }
+        header.addView(badge);body.addView(header)
+        val appearance=section("Glass theme")
+        themeChoice=GlassChoice(this,listOf("Frosted Glass","Live Blur")){update(settings.copy(theme=it))}
+        appearance.addView(themeChoice,LinearLayout.LayoutParams(-1,dp(48)))
+        val position=section("Volume preview")
+        preview=PositionPreview(this){next->update(next,false)}
+        position.addView(preview,LinearLayout.LayoutParams(-1,dp(238)))
+        val demo=action("Play animation"){preview.playDemo()}
+        position.addView(demo,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(8)})
+        side=GlassChoice(this,listOf("Left","Right")){update(settings.copy(right=it==1))}
+        position.addView(side,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(12)})
+        position.addView(text("Vertical position",13f,0xffc7d1df.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+        height=SeekBar(this).apply{
+            max=100;contentDescription="Vertical position"
+            progressTintList=ColorStateList.valueOf(0xffd8e6ff.toInt())
+            thumbTintList=ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser&&!updating)update(settings.copy(height=progress/100f),false)}
+                override fun onStartTrackingTouch(bar:SeekBar?){}
+                override fun onStopTrackingTouch(bar:SeekBar?){}
+            })
         }
-        body.addView(motion)
-        body.addView(text("Applies to the system volume capsule and expanded mixer.",13f,0xffaaaaaa.toInt()))
-        body.addView(text("Individual app volume",18f))
-        appsEnabled=Switch(this).apply { text="Enable individual app volume";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(state.copy(appVolume=checked))} }
-        body.addView(appsEnabled)
-        chooseApps=Button(this).apply { setOnClickListener{pickApps()} }
-        body.addView(chooseApps)
-        body.addView(text("Open the volume mixer and tap Apps. Playing apps appear automatically; selected apps remain available.",13f,0xffaaaaaa.toInt()))
-        body.addView(text("Changes apply live. Enable System UI in LSPosed once to activate the module.",13f,0xffaaaaaa.toInt()))
-        body.addView(text("Made by s23_hype · GlassLayer / drdisagree",12f,0xff888888.toInt()))
-        scroll.addView(body); setContentView(scroll); render()
-        blurListener=java.util.function.Consumer<Boolean>{enabled->runOnUiThread{if(!isDestroyed){blurSupported=enabled;applyTheme()}}}
+        position.addView(height,LinearLayout.LayoutParams(-1,dp(40)))
+        val behavior=section("Volume behavior")
+        startup=GlassChoice(this,listOf("Thin first","Full first")){update(settings.copy(thinFirst=it==0))}
+        behavior.addView(startup,LinearLayout.LayoutParams(-1,dp(45)))
+        cyan=Switch(this).apply{
+            text="Cyan speaker icon";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(cyan=checked))}
+        }
+        behavior.addView(cyan,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(5)})
+        val animations=section("Animation style")
+        motion=GlassChoice(this,listOf("Classic","Wave","Particles")){update(settings.copy(motion=it));preview.playDemo()}
+        animations.addView(motion,LinearLayout.LayoutParams(-1,dp(48)))
+        val apps=section("Individual app volume")
+        appsEnabled=Switch(this).apply{
+            text="Enable app volume";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(appVolume=checked))}
+        }
+        apps.addView(appsEnabled,LinearLayout.LayoutParams(-1,dp(48)))
+        chooseApps=action("Choose apps"){pickApps()}
+        apps.addView(chooseApps,LinearLayout.LayoutParams(-1,dp(44)))
+        body.addView(text("Made by s23_hype · GlassLayer / drdisagree",11f,0xffaab7ca.toInt()).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(20)})
+        setContentView(root);root.requestApplyInsets()
+        render(false);applyTheme()
+        blurListener=java.util.function.Consumer<Boolean>{enabled->runOnUiThread{
+            if(!isDestroyed){blurSupported=enabled;applyTheme();runCatching{window.setBackgroundBlurRadius(if(enabled)dp(if(settings.theme==0)30 else 24)else 0)}}
+        }}
         runCatching{windowManager.addCrossWindowBlurEnabledListener(mainExecutor,blurListener!!)}
+        runCatching{window.setBackgroundBlurRadius(if(blurSupported)dp(if(settings.theme==0)30 else 24)else 0)}
+        root.post{
+            if(!entrancePlayed && !isDestroyed){
+                entrancePlayed=true
+                (listOf<View>(header)+panels).forEachIndexed{i,v->
+                    v.alpha=0f;v.translationY=dp(12).toFloat()
+                    v.animate().alpha(1f).translationY(0f).setStartDelay(i*45L).setDuration(380L).setInterpolator(PathInterpolator(.2f,.75f,.25f,1f)).start()
+                }
+            }
+        }
+    }
+    override fun onResume(){super.onResume();if(::atmosphere.isInitialized)atmosphere.resumeMotion()}
+    override fun onPause(){if(::atmosphere.isInitialized)atmosphere.pauseMotion();if(::preview.isInitialized)preview.stopDemo();super.onPause()}
+    override fun onDestroy(){
+        themeAnimator?.cancel();if(::atmosphere.isInitialized)atmosphere.pauseMotion()
+        blurListener?.let{runCatching{windowManager.removeCrossWindowBlurEnabledListener(it)}}
+        super.onDestroy()
     }
 }
-private class PositionPreview(context: Context, val changed:(VolumeSettings)->Unit):View(context) {
-    var state=VolumeSettings()
+
+/** Real buttons remain accessible. A single moving highlight draws behind them. */
+private class GlassChoice(context:Context,labels:List<String>,private val changed:(Int)->Unit):LinearLayout(context){
+    private val p=Paint(Paint.ANTI_ALIAS_FLAG)
+    private var current=0
+    private var position=0f
+    private var animator:ValueAnimator?=null
+    private val d=resources.displayMetrics.density
+    var material=0f
+        set(value){field=value;invalidate()}
+    init{
+        orientation=HORIZONTAL;setWillNotDraw(false);setPadding((4*d).toInt(),(4*d).toInt(),(4*d).toInt(),(4*d).toInt())
+        labels.forEachIndexed{i,label->
+            val button=TextView(context).apply{
+                text=label;textSize=13f;gravity=Gravity.CENTER;setTextColor(Color.WHITE)
+                typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+                isClickable=true;isFocusable=true
+                setOnClickListener{if(i!=current){performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);changed(i)}}
+            }
+            addView(button,LayoutParams(0,-1,1f))
+        }
+        select(0,false)
+    }
+    fun select(index:Int,animate:Boolean){
+        val next=index.coerceIn(0,childCount-1)
+        if(next==current && (animate || position==next.toFloat()))return
+        current=next
+        for(i in 0 until childCount)getChildAt(i).isSelected=i==next
+        animator?.cancel()
+        if(!animate){position=next.toFloat();invalidate();return}
+        animator=ValueAnimator.ofFloat(position,next.toFloat()).apply{
+            duration=340;interpolator=PathInterpolator(.20f,.75f,.25f,1f)
+            addUpdateListener{position=it.animatedValue as Float;invalidate()};start()
+        }
+    }
+    override fun onDraw(c:Canvas){
+        val radius=17*d
+        p.color=0x25101825;c.drawRoundRect(0f,0f,width.toFloat(),height.toFloat(),radius,radius,p)
+        val w=(width-paddingLeft-paddingRight).toFloat()/childCount.coerceAtLeast(1)
+        val x=paddingLeft+w*position
+        p.color=Color.argb((54-13*material).toInt(),225,240,255)
+        c.drawRoundRect(x,paddingTop.toFloat(),x+w,height-paddingBottom.toFloat(),13*d,13*d,p)
+        super.onDraw(c)
+    }
+    override fun onDetachedFromWindow(){animator?.cancel();super.onDetachedFromWindow()}
+}
+
+/** Soft moving color fields complement native window blur. No screen capture in the app. */
+private class SettingsAtmosphere(context:Context):View(context){
+    private val p=Paint(Paint.ANTI_ALIAS_FLAG)
+    private var phase=0f
+    private var material=0f
+    private var nativeBlur=false
+    private var animator:ValueAnimator?=null
+    private val colors=intArrayOf(0x704979c0,0x004979c0)
+    private val violet=intArrayOf(0x605e477d,0x005e477d)
+    fun setMaterial(value:Float,live:Boolean){material=value;nativeBlur=live;invalidate()}
+    fun resumeMotion(){
+        if(animator!=null)return
+        animator=ValueAnimator.ofFloat(0f,1f).apply{
+            duration=16000L;repeatCount=ValueAnimator.INFINITE;interpolator=android.view.animation.LinearInterpolator()
+            addUpdateListener{phase=it.animatedValue as Float;invalidate()};start()
+        }
+    }
+    fun pauseMotion(){animator?.cancel();animator=null}
+    override fun onDraw(c:Canvas){
+        if(!nativeBlur)c.drawColor(0xff101621.toInt())
+        val angle=phase*2f*PI.toFloat()
+        val w=width.toFloat();val h=height.toFloat();if(w<=0 || h<=0)return
+        val r=max(w,h)*.70f
+        val x=w*(.24f+.19f*sin(angle));val y=h*(.24f+.12f*cos(angle))
+        p.shader=RadialGradient(x,y,r,colors,null,Shader.TileMode.CLAMP)
+        p.alpha=if(nativeBlur)(115-30*material).toInt()else 210
+        c.drawRect(0f,0f,w,h,p)
+        p.shader=RadialGradient(w*(.82f-.14f*cos(angle)),h*(.72f+.08f*sin(angle)),r*.92f,violet,null,Shader.TileMode.CLAMP)
+        c.drawRect(0f,0f,w,h,p);p.shader=null
+    }
+    override fun onDetachedFromWindow(){pauseMotion();super.onDetachedFromWindow()}
+}
+
+private class PositionPreview(context:Context,private val changed:(VolumeSettings)->Unit):View(context){
+    private var settings=VolumeSettings()
     private val p=Paint(Paint.ANTI_ALIAS_FLAG)
     private val phone=RectF()
     private val capsule=RectF()
     private val clip=Path()
     private val speaker=SpeakerGlyph()
-    override fun onDraw(c: Canvas) {
-        val h=height*.94f; val w=h*.48f
-        phone.set(width/2f-w/2f,height*.03f,width/2f+w/2f,height*.03f+h)
-        val radius=w*.12f
-        p.shader=LinearGradient(phone.left,phone.top,phone.right,phone.bottom,intArrayOf(0xff263550.toInt(),0xff55516b.toInt(),0xff1d4650.toInt()),null,Shader.TileMode.CLAMP)
-        c.drawRoundRect(phone,radius,radius,p);p.shader=null
-        val barW=w*(if(state.thinFirst).023f else .15f); val barH=h*.25f
-        val x=if(state.right) phone.right-barW-w*.035f else phone.left+w*.035f
-        val top=phone.top+h*.065f+(h*.83f-barH)*state.height
-        capsule.set(x,top,x+barW,top+barH)
-        GlassMaterial.surface(c,p,capsule,barW/2,null,state.theme,255,1f)
-        GlassMaterial.edge(c,p,capsule,barW/2,state.theme,255,resources.displayMetrics.density)
-        clip.reset(); clip.addRoundRect(capsule,barW/2,barW/2,Path.Direction.CW)
-        val save=c.save(); c.clipPath(clip); p.color=Color.WHITE; c.drawRect(x,top+barH*.48f,x+barW,top+barH,p); c.restoreToCount(save)
-        p.color=if(state.cyan) 0xff00bed7.toInt() else 0xff777777.toInt()
-        if(!state.thinFirst)speaker.draw(c,capsule.centerX(),capsule.bottom-barH*.22f,barW/58f*.95f,.52f,p.color)
-    }
-    override fun onTouchEvent(e: MotionEvent):Boolean {
-        if(e.actionMasked==MotionEvent.ACTION_DOWN || e.actionMasked==MotionEvent.ACTION_MOVE) {
-            parent.requestDisallowInterceptTouchEvent(true)
-            val h=phone.height()
-            if(h>0) changed(state.copy(right=e.x>phone.centerX(),height=((e.y-phone.top-h*.065f-h*.125f)/(h*.58f)).coerceIn(0f,1f)))
-            return true
+    private val liquid=LiquidFill()
+    private var side=.0f
+    private var vertical=.24f
+    private var expansion=1f
+    private var level=.55f
+    private var stretch=0f
+    private var positionAnimator:ValueAnimator?=null
+    private var demoAnimator:ValueAnimator?=null
+    private var wallpaper:LinearGradient?=null
+    private var previousTime=0L
+    init{liquid.reset(level);contentDescription="Volume position preview. Drag to reposition."}
+    fun applySettings(next:VolumeSettings,animate:Boolean){
+        val changedPosition=next.right!=settings.right || next.height!=settings.height || next.thinFirst!=settings.thinFirst
+        settings=next
+        val targetSide=if(next.right)1f else 0f
+        val targetExpansion=if(next.thinFirst)0f else 1f
+        if(!animate){
+            positionAnimator?.cancel();stopDemo();side=targetSide;vertical=next.height;expansion=targetExpansion;invalidate();return
         }
-        if(e.actionMasked==MotionEvent.ACTION_UP || e.actionMasked==MotionEvent.ACTION_CANCEL) { parent.requestDisallowInterceptTouchEvent(false); performClick(); return true }
+        if(changedPosition){
+            stopDemo();positionAnimator?.cancel()
+            val x=side;val y=vertical;val e=expansion
+            positionAnimator=ValueAnimator.ofFloat(0f,1f).apply{
+                duration=400;interpolator=PathInterpolator(.2f,.75f,.25f,1f)
+                addUpdateListener{val t=it.animatedValue as Float;side=x+(targetSide-x)*t;vertical=y+(next.height-y)*t;expansion=e+(targetExpansion-e)*t;invalidate()};start()
+            }
+        }
+        invalidate()
+    }
+    fun stopDemo(){demoAnimator?.cancel();demoAnimator=null;stretch=0f;level=.55f;expansion=if(settings.thinFirst)0f else 1f;liquid.reset(level);invalidate()}
+    fun playDemo(){
+        positionAnimator?.cancel();stopDemo();previousTime=0L
+        demoAnimator=ValueAnimator.ofFloat(0f,1f).apply{
+            duration=2800L;interpolator=android.view.animation.LinearInterpolator()
+            addUpdateListener{
+                val t=it.animatedValue as Float
+                fun smooth(x:Float):Float{val z=x.coerceIn(0f,1f);return z*z*(3f-2f*z)}
+                expansion=when{t<.14f->smooth(t/.14f);t<.48f->1f;t<.64f->1f-smooth((t-.48f)/.16f);t<.86f->0f;else->smooth((t-.86f)/.14f)*(if(settings.thinFirst)0f else 1f)}
+                level=when{t<.18f->.55f;t<.38f->.55f+.40f*smooth((t-.18f)/.20f);t<.56f->.95f;t<.78f->.95f-.64f*smooth((t-.56f)/.22f);else->.31f+.24f*smooth((t-.78f)/.22f)}
+                stretch=.7f*sin(t*4f*PI.toFloat())*sin(t*PI.toFloat())
+                val now=System.nanoTime();val dt=if(previousTime==0L)1f/60f else ((now-previousTime)/1e9f).coerceIn(.004f,.06f)
+                previousTime=now;liquid.advance(level,dt);invalidate()
+            }
+            start()
+        }
+    }
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);wallpaper=null}
+    override fun onDraw(c:Canvas){
+        val h=height*.94f;val w=h*.50f
+        phone.set(width/2f-w/2f,height*.03f,width/2f+w/2f,height*.03f+h)
+        val radius=w*.13f
+        if(wallpaper==null)wallpaper=LinearGradient(phone.left,phone.top,phone.right,phone.bottom,intArrayOf(0xff25395b.toInt(),0xff746580.toInt(),0xff284f5c.toInt()),null,Shader.TileMode.CLAMP)
+        p.shader=wallpaper;p.alpha=255;c.drawRoundRect(phone,radius,radius,p);p.shader=null
+        p.style=Paint.Style.STROKE;p.strokeWidth=resources.displayMetrics.density;p.color=0x45ffffff;c.drawRoundRect(phone,radius,radius,p);p.style=Paint.Style.FILL
+        val barW=w*(.027f+.132f*expansion)*(1f-.10f*abs(stretch))
+        val barH=h*(.25f+.04f*abs(stretch))
+        val left=phone.left+w*.035f;val right=phone.right-barW-w*.035f
+        val x=left+(right-left)*side
+        val top=phone.top+h*.065f+(h*.83f-barH)*vertical
+        capsule.set(x,top,x+barW,top+barH)
+        GlassMaterial.surface(c,p,capsule,barW/2,null,settings.theme,255,expansion)
+        GlassMaterial.edge(c,p,capsule,barW/2,settings.theme,255,resources.displayMetrics.density)
+        clip.reset();clip.addRoundRect(capsule,barW/2,barW/2,Path.Direction.CW)
+        val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.make(capsule,level,settings.motion),p)
+        liquid.particles(c,capsule,level,settings.motion,1f);c.restoreToCount(save)
+        if(expansion>.35f){
+            val color=if(settings.cyan)0xff00bed7.toInt()else 0xff777777.toInt()
+            speaker.draw(c,capsule.centerX(),capsule.bottom-barH*.19f,barW/58f*.90f,level,color)
+        }
+    }
+    override fun onTouchEvent(e:MotionEvent):Boolean{
+        when(e.actionMasked){
+            MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE->{
+                parent.requestDisallowInterceptTouchEvent(true)
+                val h=phone.height()
+                if(h>0)changed(settings.copy(right=e.x>phone.centerX(),height=((e.y-phone.top-h*.065f-h*.125f)/(h*.58f)).coerceIn(0f,1f)))
+                return true
+            }
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{parent.requestDisallowInterceptTouchEvent(false);performClick();return true}
+        }
         return true
     }
-    override fun performClick(): Boolean { super.performClick(); return true }
+    override fun performClick():Boolean{super.performClick();return true}
+    override fun onDetachedFromWindow(){positionAnimator?.cancel();demoAnimator?.cancel();super.onDetachedFromWindow()}
 }
