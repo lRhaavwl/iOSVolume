@@ -41,6 +41,18 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var presses = 1
     private var handedOff = false
     var onExpandedByTouch: (() -> Unit)? = null
+    var onLongPress: (() -> Unit)? = null
+    private var downX=0f
+    private var longFired=false
+    private val longPress=Runnable {
+        if(dragging && !hasDragged && isShown && onLongPress!=null) {
+            longFired=true; dragging=false; stretchTarget=0f; stretchUntil=0L
+            start(); onLongPress?.invoke()
+        }
+    }
+    fun cancelGesture() {
+        removeCallbacks(longPress); dragging=false; stretchTarget=0f; stretchUntil=0L
+    }
     private var shown = 0f
     private var showTarget = 1f
     private var expanded = 0f
@@ -95,11 +107,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         start()
     }
     fun collapse() {
+        cancelGesture()
         // Normal dismiss slides away without entering edge mode.
         showTarget = 0f
         stretchTarget = 0f; stretchUntil = 0L; edgePulseTarget = 0f; edgeUntil = 0L; start()
     }
-    fun dispose() { ticking = false; removeCallbacks(step); removeCallbacks(compact); frame = null; backgroundShader = null }
+    fun dispose() { cancelGesture(); ticking = false; removeCallbacks(step); removeCallbacks(compact); frame = null; backgroundShader = null }
     fun setVolume(v: Float) {
         if (dragging || abs(v-target) < .001f) return
         val next = v.coerceIn(0f,1f)
@@ -254,9 +267,9 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     }
     fun handle(e: MotionEvent): Boolean {
         when(e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { if (!(shape.contains(e.x,e.y) || (compactMode && e.y >= shape.top-dp(8f) && e.y <= shape.bottom+dp(8f) && abs(e.x-shape.centerX()) <= dp(22f)))) return false; dragging=true; compactMode=false; presses=0; edgePulseTarget=0f; edgeUntil=0L; onExpandedByTouch?.invoke(); removeCallbacks(compact); expandTarget=1f; hasDragged=false; downY=e.y; downLevel=level; start(); return true }
+            MotionEvent.ACTION_DOWN -> { if (!(shape.contains(e.x,e.y) || (compactMode && e.y >= shape.top-dp(8f) && e.y <= shape.bottom+dp(8f) && abs(e.x-shape.centerX()) <= dp(22f)))) return false; dragging=true; compactMode=false; presses=0; edgePulseTarget=0f; edgeUntil=0L; onExpandedByTouch?.invoke(); removeCallbacks(compact); expandTarget=1f; hasDragged=false; downX=e.x; downY=e.y; downLevel=level; longFired=false; removeCallbacks(longPress); postDelayed(longPress,430L); start(); return true }
             MotionEvent.ACTION_MOVE -> if(dragging) {
-                if(abs(e.y-downY)>dp(3f))hasDragged=true
+                if(abs(e.y-downY)>dp(6f) || abs(e.x-downX)>dp(6f)) { hasDragged=true; removeCallbacks(longPress) }
                 if(hasDragged){
                     val raw=downLevel+(downY-e.y)/dp(170f)
                     val next=raw.coerceIn(0f,1f)
@@ -270,7 +283,11 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                     invalidate(); start(); adjust(target)
                 }; return true
             }
-            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> if(dragging){ dragging=false; stretchTarget=0f; stretchUntil=0L; start(); if(!hasDragged)performClick(); return true }
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+                if(longFired) { longFired=false; return true }
+                if(dragging){ dragging=false; stretchTarget=0f; stretchUntil=0L; start(); if(!hasDragged && e.actionMasked==MotionEvent.ACTION_UP)performClick(); return true }
+            }
         }; return false
     }
     override fun performClick(): Boolean { super.performClick(); return true }
