@@ -13,7 +13,7 @@ import kotlin.math.*
 
 /** Per-UID gain using the Samsung methods verified in the supplied framework.
  * No global volume writes, audio capture, or mixer modifications. */
-internal class AppVolumePage(private val host:View,private val audio:AudioManager,private val activity:()->Unit) {
+internal class AppVolumePage(private val host:View,private val audio:AudioManager,private val activity:()->Unit,private val right:Boolean) {
     companion object {
         private val worker by lazy { Handler(HandlerThread("iOSVolumeAppGain").apply{start()}.looper) }
         private val getter by lazy {runCatching{AudioManager::class.java.getMethod("getAppVolume",Int::class.javaPrimitiveType)}.getOrNull()}
@@ -26,6 +26,9 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
         var target=item.value/100f;var level=target
         val liquid=LiquidFill().apply{reset(level)}
         var stretch=0f
+        var stretchVelocity=0f
+        var stretchTarget=0f
+        var stretchUntil=0L
         var lastSent=item.value
     }
     private val ui=Handler(Looper.getMainLooper())
@@ -60,9 +63,9 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
     }
     fun show(on:Boolean){
         visible=on
-        if(on)refresh(true) else {drag=null;downButton=0}
+        if(on){refresh(true);start()} else {drag?.let{it.stretchTarget=0f;it.stretchUntil=0L};drag=null;downButton=0}
     }
-    fun dispose(){disposed=true;visible=false;drag=null;generation++;ui.removeCallbacks(step)}
+    fun dispose(){disposed=true;visible=false;drag=null;generation++;host.removeCallbacks(step);ui.removeCallbacks(step)}
     private fun read(uid:Int):Int?=runCatching{(getter?.invoke(audio,uid) as? Int)?.takeIf{it in 0..100}}.getOrNull()
     fun refresh(force:Boolean=false){
         val now=SystemClock.uptimeMillis()
@@ -112,7 +115,19 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
                 if(!visible || drag!=null)return@post
                 val (items,message)=result.getOrElse{Pair(emptyList<Item>(),"Samsung app volume unavailable")}
                 val old=rows.associateBy{it.item.uid}
-                rows=items.map{item->Row(item).apply{level=old[item.uid]?.level ?: target;liquid.reset(level)}}
+                rows=items.map{item->
+                    val existing=old[item.uid]
+                    if(existing!=null){
+                        val next=item.value/100f
+                        val delta=next-existing.target
+                        if(abs(delta)>.001f){
+                            existing.stretchTarget=(delta*7f).coerceIn(-1f,1f)
+                            existing.stretchUntil=SystemClock.uptimeMillis()+115L
+                        }
+                        existing.target=next;existing.lastSent=item.value
+                        existing
+                    }else Row(item)
+                }
                 status=message;page=page.coerceIn(0,((rows.size-1).coerceAtLeast(0))/4)
                 start();host.invalidate()
             }
@@ -141,8 +156,15 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
             for(row in rows){
                 val delta=row.target-row.level
                 if(abs(delta)>.001f){row.level+=delta*(1f-exp(-dt*17f));moving=true}else row.level=row.target
-                row.stretch*=exp(-dt*15f)
-                if(abs(row.stretch)>.003f)moving=true
+                if(SystemClock.uptimeMillis()>=row.stretchUntil)row.stretchTarget=0f
+                val steps=ceil(dt*120f).toInt().coerceIn(1,8)
+                val step=dt/steps
+                repeat(steps){
+                    row.stretchVelocity+=((row.stretchTarget-row.stretch)*390f-row.stretchVelocity*28f)*step
+                    row.stretch+=row.stretchVelocity*step
+                }
+                if(abs(row.stretch-row.stretchTarget)>.002f || abs(row.stretchVelocity)>.02f || row.stretchTarget!=0f)moving=true
+                else{row.stretch=0f;row.stretchVelocity=0f}
                 if(row.liquid.advance(row.level,dt))moving=true
             }
             host.invalidate()
@@ -153,7 +175,7 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
         val l=box.left+dp(12f);val r=box.right-dp(12f)
         val top=box.top+dp(64f);val bottom=box.bottom-dp(65f)
         val gap=dp(8f);val w=(r-l-gap*3)/4f
-        for(i in 0..3){val x=l+i*(w+gap);slots[i].set(x,top,x+w,bottom)}
+        for(i in 0..3){val x=l+(if(right)3-i else i)*(w+gap);slots[i].set(x,top,x+w,bottom)}
         previous.set(l,box.bottom-dp(39f),l+dp(48f),box.bottom-dp(5f))
         next.set(r-dp(48f),previous.top,r,previous.bottom)
     }
@@ -168,18 +190,25 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
         for(i in 0..3){
             val row=rows.getOrNull(page*4+i)?:continue
             val slot=slots[i]
+            val reveal=((alpha-i*.075f)/(1f-i*.075f)).coerceIn(0f,1f)
+            val appear=reveal*reveal*(3f-2f*reveal)
+            val rowAlpha=(appear*255).toInt()
+            if(rowAlpha==0)continue
+            val elastic=row.stretch.coerceIn(-1.1f,1.1f)
             rect.set(slot)
-            rect.top-=dp(8f)*max(row.stretch,0f);rect.bottom+=dp(8f)*max(-row.stretch,0f)
+            rect.offset((if(right)1f else -1f)*dp(8f)*(1f-appear),dp(6f)*(1f-appear))
+            rect.top-=dp(9f)*max(elastic,0f);rect.bottom+=dp(8f)*max(-elastic,0f)
+            rect.inset(dp(1.4f)*abs(elastic),0f)
             val rad=rect.width()/2
             val save=c.save();clip.reset();clip.addRoundRect(rect,rad,rad,Path.Direction.CW);c.clipPath(clip)
-            p.style=Paint.Style.FILL;p.color=Color.argb((a*.20f).toInt(),240,243,250);c.drawRoundRect(rect,rad,rad,p)
+            p.style=Paint.Style.FILL;p.color=Color.argb((rowAlpha*.16f).toInt(),240,243,250);c.drawRoundRect(rect,rad,rad,p)
             val fill=row.liquid.make(rect,row.level,motion)
-            p.color=Color.argb(a,250,250,248);c.drawPath(fill,p);row.liquid.particles(c,rect,row.level,motion,alpha)
+            p.color=Color.argb(rowAlpha,250,250,248);c.drawPath(fill,p);row.liquid.particles(c,rect,row.level,motion,appear)
             val size=min(dp(30f),rect.width()*.58f);val cy=rect.bottom-rect.width()*.48f
             iconRect.set(rect.centerX()-size/2,cy-size/2,rect.centerX()+size/2,cy+size/2)
-            p.color=Color.WHITE;p.alpha=a;c.drawBitmap(row.item.icon,null,iconRect,p);c.restoreToCount(save)
-            p.style=Paint.Style.STROKE;p.strokeWidth=dp(.65f);p.color=Color.argb((a*.55f).toInt(),232,238,250);c.drawRoundRect(rect,rad,rad,p);p.style=Paint.Style.FILL
-            text.textSize=dp(11f);text.color=Color.argb(a,250,250,250);c.drawText("${(row.target*100).roundToInt()}%",slot.centerX(),slot.top-dp(10f),text)
+            p.color=Color.WHITE;p.alpha=rowAlpha;c.drawBitmap(row.item.icon,null,iconRect,p);c.restoreToCount(save)
+            p.style=Paint.Style.STROKE;p.strokeWidth=dp(.65f);p.color=Color.argb((rowAlpha*.30f).toInt(),232,238,250);c.drawRoundRect(rect,rad,rad,p);p.style=Paint.Style.FILL
+            text.textSize=dp(11f);text.color=Color.argb(rowAlpha,250,250,250);c.drawText("${(row.target*100).roundToInt()}%",slot.centerX(),slot.top-dp(10f),text)
             text.textSize=dp(10f)
             val label=android.text.TextUtils.ellipsize(row.item.name,android.text.TextPaint(text),slot.width(),android.text.TextUtils.TruncateAt.END)
             c.drawText(label.toString(),slot.centerX(),slot.bottom+dp(18f),text)
@@ -196,7 +225,8 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
         val slot=slots[rows.indexOf(row)%4]
         val raw=(slot.bottom-y)/slot.height().coerceAtLeast(1f)
         val value=(raw.coerceIn(0f,1f)*100).roundToInt()
-        row.stretch=when{raw>1f->((raw-1f)*4f).coerceAtMost(1f);raw<0f->(raw*4f).coerceAtLeast(-1f);else->((value/100f-row.target)*5f).coerceIn(-1f,1f)}
+        row.stretchTarget=when{raw>1f->((raw-1f)*4f).coerceAtMost(1f);raw<0f->(raw*4f).coerceAtLeast(-1f);else->((value/100f-row.target)*5f).coerceIn(-1f,1f)}
+        row.stretchUntil=SystemClock.uptimeMillis()+115L
         row.target=value/100f;send(row,value);start();host.invalidate()
     }
     fun touch(e:MotionEvent){
@@ -214,6 +244,7 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
                     if(downButton<0 && previous.contains(e.x,e.y))page=(page-1).coerceAtLeast(0)
                     if(downButton>0 && next.contains(e.x,e.y))page=(page+1).coerceAtMost(((rows.size-1).coerceAtLeast(0))/4)
                 }
+                drag?.let{it.stretchTarget=0f;it.stretchUntil=0L};start()
                 drag=null;downButton=0;host.invalidate();refresh(true)
             }
         }

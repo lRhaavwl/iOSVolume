@@ -480,6 +480,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var insetsRemove:java.lang.reflect.Method?=null
     private var insetsObserver:ViewTreeObserver?=null
     private var lastGlassFrame:android.graphics.Bitmap?=null
+    private var lastBlurFrame:android.graphics.Bitmap?=null
     private var lastGlassCrop=Rect()
     private var lastGlassX=1f
     private var lastGlassY=1f
@@ -600,7 +601,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             source.offset((oldXY[0]-target.left).toFloat(),(oldXY[1]-target.top).toFloat())
             view.setOrigin(source,old.displayedLevel())
             view.setAudioGlyph(routeIcon)
-            lastGlassFrame?.let{view.setBackdrop(it,lastGlassCrop,lastGlassX,lastGlassY)}
+            lastGlassFrame?.let{view.setBackdrop(it,lastGlassCrop,lastGlassX,lastGlassY,lastBlurFrame)}
             mixerOriginalFlags=window?.attributes?.flags
             touchMixerTimeout()
             main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss); ownDismissAfterMixer=false
@@ -717,6 +718,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     mixer=null;restoringCapsule=false;mixerClosing=false;mixerDeadline=0L;mixerOriginalFlags=null
                     mixerGraceUntil=SystemClock.uptimeMillis()+2000L
                     if(compact){old.open(true);old.setVolume(volume())}else old.resumeFromMixer(volume())
+                    lastGlassFrame?.let{old.setBackdrop(it,lastGlassCrop,lastGlassX,lastGlassY)}
                     old.visibility=View.VISIBLE
                     resetCapture()
                     if(scheduleDismiss){ownDismissAfterMixer=true;refreshPostMixerDismiss()}
@@ -885,7 +887,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             if(kotlin.math.abs(loc[0]-expected.left)>px(12f)) { pinWindow(); main.postDelayed(tick,48L); return }
             val captureX=loc[0];val captureY=loc[1]
             // Only capture the small capsule region, not the entire dialog.
-            val r = if(mixer!=null) {
+            val r = if(mixer!=null || stableSurface) {
                 val target=planned()
                 if(root.width<target.width()-px(8f) || root.height<target.height()-px(8f)) { main.postDelayed(tick,24L); return }
                 Rect(loc[0],loc[1],loc[0]+root.width,loc[1]+root.height)
@@ -893,7 +895,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 val slot=planned(true)
                 Rect(slot.left,slot.top+px(8f),slot.left+px(94f),slot.top+px(225f))
             }
-            val margin=px(if(mixer!=null) 56f else 16f)
+            val margin=px(if(mixer!=null || stableSurface) 56f else 16f)
             r.inset(-margin, -margin); if (!r.intersect(bounds)) { close(); return }
             val display = root.display?.displayId ?: 0
             pending = true; val id = ++serial
@@ -903,25 +905,24 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             worker.post {
                 val started = ScreenCaptureBridge.capture(display, r, scale, arrayOf(surface), true) { captured ->
                     worker.post process@{
-                    // Blur each new mixer frame once on the capture worker. Never
-                    // send the unblurred frame to the mixer if processing fails.
-                    val bitmap=if(forMixer && captured!=null) runCatching {
+                    // Keep the unblurred and blurred samples paired. Both use the same
+                    // crop, scale and timestamp; never pass a blurred frame to the capsule.
+                    val bitmap=if(captured!=null)runCatching {
                         val full=kotlin.math.abs(captured.width-bounds.width()*scale)<=5 &&
                             kotlin.math.abs(captured.height-bounds.height()*scale)<=5
                         val cropped=kotlin.math.abs(captured.width-r.width()*scale)<=5 &&
                             kotlin.math.abs(captured.height-r.height()*scale)<=5
-                        val input=if(full && !cropped) {
-                            val fx=captured.width.toFloat()/bounds.width()
-                            val fy=captured.height.toFloat()/bounds.height()
+                        if(full && !cropped){
+                            val fx=captured.width.toFloat()/bounds.width();val fy=captured.height.toFloat()/bounds.height()
                             val l=((r.left-bounds.left)*fx).toInt().coerceIn(0,captured.width-1)
                             val t=((r.top-bounds.top)*fy).toInt().coerceIn(0,captured.height-1)
                             val w=(r.width()*fx).toInt().coerceIn(1,captured.width-l)
                             val h=(r.height()*fy).toInt().coerceIn(1,captured.height-t)
                             android.graphics.Bitmap.createBitmap(captured,l,t,w,h)
                         } else captured
-                        try { mixerBlur.apply(input,px(10f)*scale) }
-                        finally { if(input!==captured)input.recycle() }
-                    }.onFailure { Log.w("iOSVolume","Mixer backdrop convolution failed",it) }.getOrNull() else captured
+                    }.getOrNull() else null
+                    val blurred=if(forMixer && bitmap!=null)runCatching{mixerBlur.apply(bitmap,px(10f)*scale)}
+                        .onFailure{Log.w("iOSVolume","Mixer blur unavailable",it)}.getOrNull() else null
                     main.post {
                         if (closed || id != serial || !pending) return@post
                         pending = false
@@ -941,9 +942,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             if(kotlin.math.abs(actual[0]-captureX)>px(8f) || kotlin.math.abs(actual[1]-captureY)>px(8f)) { main.postDelayed(tick,48L);return@post }
                             val source = if (cropped) r else bounds
                             val sx=bitmap.width.toFloat()/source.width(); val sy=bitmap.height.toFloat()/source.height()
-                            lastGlassFrame=bitmap;lastGlassCrop=Rect(source);lastGlassX=sx;lastGlassY=sy
+                            lastGlassFrame=bitmap;lastBlurFrame=blurred;lastGlassCrop=Rect(source);lastGlassX=sx;lastGlassY=sy
                             val mv=mixer
-                            if(mv!=null) mv.setBackdrop(bitmap,source,sx,sy)
+                            if(mv!=null) { if(blurred!=null)mv.setBackdrop(bitmap,source,sx,sy,blurred) }
                             else capsule?.setBackdrop(bitmap,source,sx,sy)
                             hasBackdrop = true
                             misses = 0
@@ -1188,7 +1189,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         runCatching { decor?.viewTreeObserver?.removeOnPreDrawListener(hideStock) }
         restoreGate?.let{gate->runCatching{decor?.viewTreeObserver?.removeOnPreDrawListener(gate)}}
         restoreGate=null;restoringCapsule=false
-        detachTouchRegion();lastGlassFrame=null
+        detachTouchRegion();lastGlassFrame=null;lastBlurFrame=null
         capsule?.dispose(); capsule?.let { decor?.removeView(it) }; capsule = null
         originals.forEach { (v, state) -> v.alpha = state.alpha; v.visibility = state.visibility }; originals.clear()
         if (installed) {

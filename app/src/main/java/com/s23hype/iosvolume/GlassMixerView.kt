@@ -137,6 +137,19 @@ internal class GlassMixerView(
     private val loc=IntArray(2)
     private val matrix=Matrix()
     private var backdrop:BitmapShader?=null
+    private var blurredBackdrop:BitmapShader?=null
+    private val blendLens=runCatching{RuntimeShader("""
+        uniform shader rawImage;
+        uniform shader softImage;
+        uniform float amount;
+        half4 main(float2 p){return mix(rawImage.eval(p),softImage.eval(p),half(amount));}
+    """.trimIndent())}.getOrNull()
+    private var blurReadyAt=0L
+    private var blurReadyBlend=0f
+    private val capsuleLensStyle=LiquidGlassStyle(refraction=1.10f,reflection=.35f,rim=.35f,shadow=1.15f)
+    private val capsuleRimColors=intArrayOf(0x99ffffff.toInt(),0x73000000,0x80000000.toInt(),0x99ffffff.toInt())
+    private val capsuleRimStops=floatArrayOf(0f,.19f,.80f,1f)
+    private var capsuleRim:LinearGradient?=null
     private val panelLens=runCatching { LiquidGlassShader.create() }.getOrNull()
     private val lensStyle=LiquidGlassStyle(refraction=.88f,reflection=.68f,rim=.64f,shadow=.95f)
     private val lensRadii=FloatArray(4)
@@ -170,7 +183,7 @@ internal class GlassMixerView(
     private var failed=false
     private val glyph=SpeakerGlyph()
     private var appEnabled=appSettings.appVolume
-    private val appPage=AppVolumePage(this,audio,activity).apply{configure(appSettings.appVolume,appSettings.appPackages,appSettings.motion)}
+    private val appPage=AppVolumePage(this,audio,activity,right).apply{configure(appSettings.appVolume,appSettings.appPackages,appSettings.motion)}
     private var appsOpen=false
     private var pageBlend=0f
     private var pageAnimator:ValueAnimator?=null
@@ -184,7 +197,7 @@ internal class GlassMixerView(
     private fun switchPage(on:Boolean){
         appsOpen=on;appPage.show(on);active=-1;modePress=-1;modeDragging=false
         pageAnimator?.cancel();pageAnimator=ValueAnimator.ofFloat(pageBlend,if(on)1f else 0f).apply{
-            duration=240L;interpolator=android.view.animation.PathInterpolator(.25f,.1f,.25f,1f)
+            duration=360L;interpolator=android.view.animation.PathInterpolator(.25f,.1f,.25f,1f)
             addUpdateListener{pageBlend=it.animatedValue as Float;postInvalidateOnAnimation()};start()
         }
     }
@@ -259,9 +272,11 @@ internal class GlassMixerView(
         if(firstLevels){levels.copyInto(drawn);for(i in 0..3)liquid[i].reset(drawn[i]);firstLevels=false}
         if(dirty) animateLevels()
     }
-    fun setBackdrop(bitmap:Bitmap,rect:Rect,x:Float,y:Float) {
+    fun setBackdrop(bitmap:Bitmap,rect:Rect,x:Float,y:Float,blurred:Bitmap?=null) {
         if(disposed) return
         backdrop=BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }
+        if(blurred!=null && blurredBackdrop==null)blurReadyAt=android.os.SystemClock.uptimeMillis()
+        blurredBackdrop=blurred?.let{BitmapShader(it,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply{setFilterMode(BitmapShader.FILTER_MODE_LINEAR)}}
         crop.set(rect); sx=x; sy=y; shaderDirty=true
         glassSurface.postInvalidateOnAnimation()
     }
@@ -281,7 +296,7 @@ internal class GlassMixerView(
     }
     fun dispose() {
         disposed=true;appPage.dispose();pageAnimator?.cancel(); animator?.removeAllListeners(); animator?.cancel(); animator=null
-        removeCallbacks(levelStep); removeCallbacks(modeStep); levelAnimating=false; modeAnimating=false; backdrop=null
+        removeCallbacks(levelStep); removeCallbacks(modeStep); levelAnimating=false; modeAnimating=false; backdrop=null;blurredBackdrop=null
         glassSurface.setLayerType(View.LAYER_TYPE_NONE,null)
     }
     private fun calculateLayout() {
@@ -315,12 +330,20 @@ internal class GlassMixerView(
     private fun glass(c:Canvas,r:RectF,rad:Float,index:Int,tint:Int,opacity:Int) {
         p.style=Paint.Style.FILL;p.shader=null
         if(index==0) {
-            val source=backdrop
+            val raw=backdrop
+            val soft=blurredBackdrop
+            val t=progress.coerceIn(0f,1f)
+            val eased=t*t*(3f-2f*t)
+            val source:Shader?=if(raw!=null && soft!=null && blendLens!=null){
+                blendLens.setInputShader("rawImage",raw);blendLens.setInputShader("softImage",soft)
+                blendLens.setFloatUniform("amount",eased*blurReadyBlend);blendLens
+            }else raw ?: soft
             val lens=panelLens
             val moved=lensBounds!=r
             if(moved || gloss==null) {
                 gloss=LinearGradient(r.left,r.top,r.left,r.bottom,glossColors,glossStops,Shader.TileMode.CLAMP)
                 edge=LinearGradient(r.left,r.top,r.right,r.bottom,edgeColors,edgeStops,Shader.TileMode.CLAMP)
+                capsuleRim=LinearGradient(r.left,r.top,r.right,r.bottom,capsuleRimColors,capsuleRimStops,Shader.TileMode.CLAMP)
             }
             var sampled=false
             if(source!=null && lens!=null && !lensFailed && c.isHardwareAccelerated) {
@@ -328,7 +351,8 @@ internal class GlassMixerView(
                     if(moved || shaderDirty) {
                         lensRadii.fill(rad)
                         LiquidGlassShader.update(lens,r.left,r.top,r.width(),r.height(),lensRadii,
-                            Color.argb(43,30,35,43),lensStyle,d)
+                            Color.argb(mix(48f,43f,eased).toInt(),mix(40f,30f,eased).toInt(),mix(40f,35f,eased).toInt(),42),
+                            LiquidGlassStyle(refraction=mix(1.10f,.88f,eased),reflection=mix(.35f,.68f,eased),rim=mix(.35f,.64f,eased),shadow=mix(1.15f,.95f,eased)),d)
                         lens.setInputShader("image",source)
                     }
                     p.color=Color.WHITE;p.shader=lens;p.alpha=opacity
@@ -346,12 +370,14 @@ internal class GlassMixerView(
                 c.drawRoundRect(r,rad,rad,p)
             }
             // A restrained contrast veil, not the previous nearly black slab.
-            p.color=Color.argb((opacity*.13f).toInt(),20,25,34)
+            p.color=Color.argb((opacity*.13f*eased).toInt(),20,25,34)
             c.drawRoundRect(r,rad,rad,p)
-            p.color=Color.WHITE;p.shader=gloss;p.alpha=opacity
+            p.color=Color.WHITE;p.shader=gloss;p.alpha=(opacity*eased).toInt()
             c.drawRoundRect(r,rad,rad,p);p.shader=null
             p.style=Paint.Style.STROKE;p.strokeWidth=dp(.85f)
-            p.color=Color.WHITE;p.shader=edge;p.alpha=opacity
+            p.color=Color.WHITE;p.shader=capsuleRim;p.alpha=(opacity*(1f-eased)).toInt()
+            c.drawRoundRect(r,rad,rad,p)
+            p.color=Color.WHITE;p.shader=edge;p.alpha=(opacity*eased).toInt()
             c.drawRoundRect(r,rad,rad,p);p.shader=null;p.style=Paint.Style.FILL
             lensBounds.set(r)
         } else {
@@ -381,11 +407,13 @@ internal class GlassMixerView(
             getLocationOnScreen(loc)
             matrix.setScale(1f/sx,1f/sy)
             matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
-            backdrop?.setLocalMatrix(matrix)
+            backdrop?.setLocalMatrix(matrix);blurredBackdrop?.setLocalMatrix(matrix)
             shaderDirty=true
         }
         val a=progress.coerceIn(0f,1f)
-        if(a>.001f)glass(c,drawBox,corner,0,Color.argb(175,25,26,33),(a*255).toInt())
+        blurReadyBlend=if(blurredBackdrop!=null)((android.os.SystemClock.uptimeMillis()-blurReadyAt)/160f).coerceIn(0f,1f)else 0f
+        glass(c,drawBox,corner,0,Color.argb(175,25,26,33),255)
+        if(blurredBackdrop!=null && blurReadyBlend<1f)glassSurface.postInvalidateOnAnimation()
         shaderDirty=false
     }
     override fun dispatchDraw(c:Canvas) {
@@ -439,7 +467,7 @@ internal class GlassMixerView(
                 path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
                 if(f<.999f){
                     val empty=c.save();c.clipOutPath(fillPath)
-                    glass(c,r,rad,i+1,Color.argb(75,30,31,37),if(i==0)(alpha*(1f-.35f*a)).toInt() else alpha)
+                    glass(c,r,rad,i+1,Color.argb(75,30,31,37),if(i==0)(alpha*a).toInt() else alpha)
                     c.restoreToCount(empty)
                 }
                 p.color=Color.argb(alpha,250,250,248)
