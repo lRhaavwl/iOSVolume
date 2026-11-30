@@ -1,1 +1,3 @@
-# iOSVolume
+# iOSVolume — 0.1.0-alpha
+Experimental Samsung SystemUI-only LSPosed module by s23_hype. Media volume only on the verified standard portrait dialog, with native fallback. Requires libxposed API 101/102 and Android 16+. Test on S23 first. Not tested on device; exact motion and performance are not verified. Enable only System UI scope and restart once. Disable if unstable.
+Based on GlassLayer 1.4.0 by drdisagree (revision bd2e7ceeace2ecf05703bf847901eecbf8b96ff5), GPLv3. AndroidLiquidGlass by Kyant, Apache 2.0. Live captures exclude the volume surface and do not save or transmit frames. Original licenses retained.
