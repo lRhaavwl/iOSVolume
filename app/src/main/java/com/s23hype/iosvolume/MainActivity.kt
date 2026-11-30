@@ -20,6 +20,11 @@ class MainActivity : Activity() {
     private lateinit var startup: RadioGroup
     private lateinit var appsEnabled:Switch
     private lateinit var chooseApps:Button
+    private lateinit var themes:RadioGroup
+    private lateinit var body:LinearLayout
+    private val panels=mutableListOf<LinearLayout>()
+    private var blurListener:java.util.function.Consumer<Boolean>?=null
+    private var blurSupported=false
     private var state = VolumeSettings()
     private var updating = false
     private fun dp(v: Int) = (v*resources.displayMetrics.density+.5f).toInt()
@@ -27,6 +32,23 @@ class MainActivity : Activity() {
         state=next
         VolumeSettings.save(this,state)
         render()
+    }
+    private fun panelBackground():android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply{
+            cornerRadius=dp(23).toFloat()
+            setColor(if(state.theme==0)0x35dce5f3 else 0x170d1724)
+            if(state.theme==0)setStroke(dp(1),0x38ffffff)
+        }
+    private fun applyTheme(){
+        val frosted=state.theme==0
+        body.background=android.graphics.drawable.ColorDrawable(if(blurSupported)Color.TRANSPARENT else 0xff111722.toInt())
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(if(blurSupported) (if(frosted)0x99303946.toInt() else 0x77202b38) else 0xff111722.toInt()))
+        runCatching{window.setBackgroundBlurRadius(if(blurSupported)dp(if(frosted)30 else 24)else 0)}
+        panels.forEach{it.background=panelBackground()}
+    }
+    override fun onDestroy(){
+        blurListener?.let{runCatching{windowManager.removeCrossWindowBlurEnabledListener(it)}}
+        super.onDestroy()
     }
     private fun render() {
         updating=true
@@ -39,6 +61,8 @@ class MainActivity : Activity() {
         appsEnabled.isChecked=state.appVolume
         chooseApps.isEnabled=state.appVolume
         chooseApps.text="Choose apps (${state.appPackages.size})"
+        themes.check(4300+state.theme)
+        applyTheme()
         preview.state=state; preview.invalidate()
         updating=false
     }
@@ -56,11 +80,26 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         state=VolumeSettings.local(this)
-        window.statusBarColor=Color.BLACK; window.navigationBarColor=Color.BLACK
+        window.statusBarColor=Color.TRANSPARENT; window.navigationBarColor=Color.TRANSPARENT
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        blurSupported=runCatching{windowManager.isCrossWindowBlurEnabled}.getOrDefault(false)
         val scroll=ScrollView(this)
-        val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(22),dp(36),dp(22),dp(24)); setBackgroundColor(Color.BLACK) }
+        body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(22),dp(36),dp(22),dp(24)) }
         fun text(t: String, size: Float, color: Int=Color.WHITE): TextView = TextView(this).apply { text=t; textSize=size; setTextColor(color) }
-        body.addView(text("iOSVolume",30f))
+        body.addView(text("iOSVolume",30f).apply{typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)})
+        val themePanel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(12),dp(16),dp(12))}
+        panels.add(themePanel)
+        body.addView(themePanel,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(18);bottomMargin=dp(20)})
+        themePanel.addView(text("Glass theme",18f))
+        themes=RadioGroup(this).apply{
+            orientation=RadioGroup.VERTICAL
+            listOf("Frosted Glass","Live Blur").forEachIndexed{i,title->
+                addView(RadioButton(this@MainActivity).apply{id=4300+i;text=title;setTextColor(Color.WHITE)})
+            }
+            setOnCheckedChangeListener{_,id->if(!updating && id in 4300..4301)update(state.copy(theme=id-4300))}
+        }
+        themePanel.addView(themes)
+        themePanel.addView(text("Applies to settings and both volume menus.",13f,0xffd0d5df.toInt()))
         body.addView(text("Position",17f))
         preview=PositionPreview(this) { update(it) }
         body.addView(preview,LinearLayout.LayoutParams(-1,dp(270)))
@@ -107,6 +146,8 @@ class MainActivity : Activity() {
         body.addView(text("Changes apply live. Enable System UI in LSPosed once to activate the module.",13f,0xffaaaaaa.toInt()))
         body.addView(text("Made by s23_hype · GlassLayer / drdisagree",12f,0xff888888.toInt()))
         scroll.addView(body); setContentView(scroll); render()
+        blurListener=java.util.function.Consumer<Boolean>{enabled->runOnUiThread{if(!isDestroyed){blurSupported=enabled;applyTheme()}}}
+        runCatching{windowManager.addCrossWindowBlurEnabledListener(mainExecutor,blurListener!!)}
     }
 }
 private class PositionPreview(context: Context, val changed:(VolumeSettings)->Unit):View(context) {
@@ -120,12 +161,14 @@ private class PositionPreview(context: Context, val changed:(VolumeSettings)->Un
         val h=height*.94f; val w=h*.48f
         phone.set(width/2f-w/2f,height*.03f,width/2f+w/2f,height*.03f+h)
         val radius=w*.12f
-        p.color=0xff25272d.toInt(); c.drawRoundRect(phone,radius,radius,p)
+        p.shader=LinearGradient(phone.left,phone.top,phone.right,phone.bottom,intArrayOf(0xff263550.toInt(),0xff55516b.toInt(),0xff1d4650.toInt()),null,Shader.TileMode.CLAMP)
+        c.drawRoundRect(phone,radius,radius,p);p.shader=null
         val barW=w*(if(state.thinFirst).023f else .15f); val barH=h*.25f
         val x=if(state.right) phone.right-barW-w*.035f else phone.left+w*.035f
         val top=phone.top+h*.065f+(h*.83f-barH)*state.height
         capsule.set(x,top,x+barW,top+barH)
-        p.color=0xff65666a.toInt(); c.drawRoundRect(capsule,barW/2,barW/2,p)
+        GlassMaterial.surface(c,p,capsule,barW/2,null,state.theme,255,1f)
+        GlassMaterial.edge(c,p,capsule,barW/2,state.theme,255,resources.displayMetrics.density)
         clip.reset(); clip.addRoundRect(capsule,barW/2,barW/2,Path.Direction.CW)
         val save=c.save(); c.clipPath(clip); p.color=Color.WHITE; c.drawRect(x,top+barH*.48f,x+barW,top+barH,p); c.restoreToCount(save)
         p.color=if(state.cyan) 0xff00bed7.toInt() else 0xff777777.toInt()

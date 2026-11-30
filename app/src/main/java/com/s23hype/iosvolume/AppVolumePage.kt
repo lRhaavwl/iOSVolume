@@ -52,13 +52,14 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
     private val previous=RectF()
     private val next=RectF()
     private var motion=1
+    private var materialTheme=0
     private var lastFrame=0L
     private var running=false
     private var lastLoad=0L
     private fun dp(v:Float)=v*host.resources.displayMetrics.density
-    fun configure(on:Boolean,packages:Set<String>,style:Int){
+    fun configure(on:Boolean,packages:Set<String>,style:Int,theme:Int){
         val changed=selected!=packages || enabled!=on
-        enabled=on;selected=packages;motion=style
+        enabled=on;selected=packages;motion=style;materialTheme=theme
         if(changed && visible){generation++;pending=false;refresh(true)}
     }
     fun show(on:Boolean){
@@ -201,13 +202,13 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
             rect.inset(dp(1.4f)*abs(elastic),0f)
             val rad=rect.width()/2
             val save=c.save();clip.reset();clip.addRoundRect(rect,rad,rad,Path.Direction.CW);c.clipPath(clip)
-            p.style=Paint.Style.FILL;p.color=Color.argb((rowAlpha*.16f).toInt(),240,243,250);c.drawRoundRect(rect,rad,rad,p)
+            GlassMaterial.track(c,p,rect,rad,materialTheme,rowAlpha,host.resources.displayMetrics.density)
             val fill=row.liquid.make(rect,row.level,motion)
             p.color=Color.argb(rowAlpha,250,250,248);c.drawPath(fill,p);row.liquid.particles(c,rect,row.level,motion,appear)
             val size=min(dp(30f),rect.width()*.58f);val cy=rect.bottom-rect.width()*.48f
             iconRect.set(rect.centerX()-size/2,cy-size/2,rect.centerX()+size/2,cy+size/2)
             p.color=Color.WHITE;p.alpha=rowAlpha;c.drawBitmap(row.item.icon,null,iconRect,p);c.restoreToCount(save)
-            p.style=Paint.Style.STROKE;p.strokeWidth=dp(.65f);p.color=Color.argb((rowAlpha*.30f).toInt(),232,238,250);c.drawRoundRect(rect,rad,rad,p);p.style=Paint.Style.FILL
+            GlassMaterial.edge(c,p,rect,rad,materialTheme,rowAlpha,host.resources.displayMetrics.density)
             text.textSize=dp(11f);text.color=Color.argb(rowAlpha,250,250,250);c.drawText("${(row.target*100).roundToInt()}%",slot.centerX(),slot.top-dp(10f),text)
             text.textSize=dp(10f)
             val label=android.text.TextUtils.ellipsize(row.item.name,android.text.TextPaint(text),slot.width(),android.text.TextUtils.TruncateAt.END)

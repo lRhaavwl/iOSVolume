@@ -7,20 +7,20 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 
-internal data class VolumeSettings(val right: Boolean = false, val height: Float = .24f, val cyan: Boolean = false, val motion: Int = 1, val thinFirst: Boolean = false, val appVolume:Boolean=false, val appPackages:Set<String> = emptySet()) {
+internal data class VolumeSettings(val right: Boolean = false, val height: Float = .24f, val cyan: Boolean = false, val motion: Int = 1, val thinFirst: Boolean = false, val appVolume:Boolean=false, val appPackages:Set<String> = emptySet(), val theme:Int=0) {
     companion object {
         val URI: Uri = Uri.parse("content://com.s23hype.iosvolume.settings/position")
         fun local(c: Context): VolumeSettings {
             val p = c.getSharedPreferences("appearance", Context.MODE_PRIVATE)
-            return VolumeSettings(p.getBoolean("right",false),p.getFloat("height",.24f).coerceIn(0f,1f),p.getBoolean("cyan",false),p.getInt("motion",1).coerceIn(0,2),p.getBoolean("thinFirst",false),p.getBoolean("appVolume",false),p.getStringSet("appPackages",emptySet())?.toSet() ?: emptySet())
+            return VolumeSettings(p.getBoolean("right",false),p.getFloat("height",.24f).coerceIn(0f,1f),p.getBoolean("cyan",false),p.getInt("motion",1).coerceIn(0,2),p.getBoolean("thinFirst",false),p.getBoolean("appVolume",false),p.getStringSet("appPackages",emptySet())?.toSet() ?: emptySet(),p.getInt("theme",0).coerceIn(0,1))
         }
         fun read(c: Context): VolumeSettings = try {
             c.contentResolver.query(URI,null,null,null,null)?.use {
-                if (it.moveToFirst()) VolumeSettings(it.getInt(0)!=0,it.getFloat(1).coerceIn(0f,1f),it.getInt(2)!=0,if(it.columnCount>3)it.getInt(3).coerceIn(0,2) else 1,if(it.columnCount>4)it.getInt(4)!=0 else false,if(it.columnCount>5)it.getInt(5)!=0 else false,if(it.columnCount>6)it.getString(6).orEmpty().split(",").filter{p->p.isNotBlank()}.toSet() else emptySet()) else VolumeSettings()
+                if (it.moveToFirst()) VolumeSettings(it.getInt(0)!=0,it.getFloat(1).coerceIn(0f,1f),it.getInt(2)!=0,if(it.columnCount>3)it.getInt(3).coerceIn(0,2) else 1,if(it.columnCount>4)it.getInt(4)!=0 else false,if(it.columnCount>5)it.getInt(5)!=0 else false,if(it.columnCount>6)it.getString(6).orEmpty().split(",").filter{p->p.isNotBlank()}.toSet() else emptySet(),if(it.columnCount>7)it.getInt(7).coerceIn(0,1) else 0) else VolumeSettings()
             } ?: VolumeSettings()
         } catch (e: Throwable) { android.util.Log.w("iOSVolume","Settings unavailable",e); VolumeSettings() }
         fun save(c: Context, s: VolumeSettings) {
-            c.getSharedPreferences("appearance",Context.MODE_PRIVATE).edit().putBoolean("right",s.right).putFloat("height",s.height).putBoolean("cyan",s.cyan).putInt("motion",s.motion).putBoolean("thinFirst",s.thinFirst).putBoolean("appVolume",s.appVolume).putStringSet("appPackages",s.appPackages).apply()
+            c.getSharedPreferences("appearance",Context.MODE_PRIVATE).edit().putBoolean("right",s.right).putFloat("height",s.height).putBoolean("cyan",s.cyan).putInt("motion",s.motion).putBoolean("thinFirst",s.thinFirst).putBoolean("appVolume",s.appVolume).putStringSet("appPackages",s.appPackages).putInt("theme",s.theme).apply()
             c.contentResolver.notifyChange(URI,null)
         }
     }
@@ -33,8 +33,8 @@ class SettingsProvider : ContentProvider() {
         val s = VolumeSettings.local(requireNotNull(context))
         val uid=android.os.Binder.getCallingUid()
         val trusted=uid==android.os.Process.myUid() || requireNotNull(context).packageManager.getPackagesForUid(uid)?.contains("com.android.systemui")==true
-        return MatrixCursor(arrayOf("right","height","cyan","motion","thinFirst","appVolume","appPackages")).apply {
-            addRow(arrayOf(if(s.right) 1 else 0,s.height,if(s.cyan) 1 else 0,s.motion,if(s.thinFirst)1 else 0,if(s.appVolume && trusted)1 else 0,if(trusted)s.appPackages.joinToString(",") else ""))
+        return MatrixCursor(arrayOf("right","height","cyan","motion","thinFirst","appVolume","appPackages","theme")).apply {
+            addRow(arrayOf(if(s.right) 1 else 0,s.height,if(s.cyan) 1 else 0,s.motion,if(s.thinFirst)1 else 0,if(s.appVolume && trusted)1 else 0,if(trusted)s.appPackages.joinToString(",") else "",s.theme))
         }
     }
     override fun getType(uri: Uri): String? = if(uri==VolumeSettings.URI) "vnd.android.cursor.item/vnd.s23hype.iosvolume.position" else null

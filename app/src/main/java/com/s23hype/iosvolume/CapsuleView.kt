@@ -18,6 +18,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private val fillBounds=RectF()
     private val liquid = LiquidFill()
     private var motionStyle=1
+    private var materialTheme=0
     private var waveMoving=false
     private val edgePath = Path()
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -34,19 +35,13 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     }
     private val loc = IntArray(2)
     private val matrix = Matrix()
-    private val glass = LiquidGlassShader.create()
     private var backgroundShader: BitmapShader? = null
     private var crop = Rect()
     private var scale = 1f
     private var scaleY = 1f
     private var frame: Bitmap? = null
-    private val glassStyle = LiquidGlassStyle(refraction=1.10f,reflection=.35f,rim=.35f,shadow=1.15f)
-    private val radii = FloatArray(4)
-    private val rimColors=intArrayOf(0x99ffffff.toInt(),0x73000000,0x80000000.toInt(),0x99ffffff.toInt())
-    private val rimStops=floatArrayOf(0f,.19f,.80f,1f)
     private val lastShape = RectF()
     private var backdropDirty = true
-    private var rimShader: LinearGradient? = null
     private var readyPosted = false
     private var rightSide = false
     private var cyan = false
@@ -129,7 +124,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         invalidate()
     }
     fun setStyle(settings: VolumeSettings) {
-        rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; invalidate()
+        rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; materialTheme=settings.theme;backdropDirty=true;invalidate()
     }
     fun clearBackdrop() { frame = null; backgroundShader = null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
@@ -281,10 +276,6 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val radius = actualW*.5f
         clip.reset(); clip.addRoundRect(shape,radius,radius,Path.Direction.CW)
         val shader = backgroundShader
-        val geometryChanged = shape != lastShape
-        if (geometryChanged || rimShader == null) {
-            rimShader = LinearGradient(shape.left,shape.top,shape.right,shape.bottom,rimColors,rimStops,Shader.TileMode.CLAMP)
-        }
         val saved = c.save()
         c.clipPath(clip)
         val fillTop = shape.bottom - h*progress
@@ -303,39 +294,23 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         // Do not run the costly refraction shader under the opaque white fill.
         c.clipOutPath(fillPath)
         p.style=Paint.Style.FILL
-        if(expansion<.20f){
-            // iOS thin rail uses a soft tinted track, not a miniature shiny lens.
-            p.shader=null;p.color=Color.argb((vis*65).toInt(),230,224,230)
-        } else if (shader != null) {
-            val oldX = loc[0]; val oldY = loc[1]
+        if(shader!=null){
+            val oldX=loc[0];val oldY=loc[1]
             getLocationOnScreen(loc)
-            if (oldX != loc[0] || oldY != loc[1]) backdropDirty = true
-            if (backdropDirty) {
+            if(oldX!=loc[0] || oldY!=loc[1])backdropDirty=true
+            if(backdropDirty){
                 matrix.setScale(1f/scale,1f/scaleY)
                 matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
-                shader.setLocalMatrix(matrix)
-                glass.setInputShader("image", shader)
+                shader.setLocalMatrix(matrix);backdropDirty=false
             }
-            if (geometryChanged || backdropDirty) {
-                radii.fill(radius)
-                LiquidGlassShader.update(glass,shape.left,shape.top,actualW,h,radii,Color.argb(48,40,40,42),glassStyle,d)
-                backdropDirty=false
-            }
-            p.color=Color.WHITE; p.shader=glass; p.alpha=(vis*255).toInt()
-        } else {
-            // Temporary translucent first frame only, while the real backdrop is acquired.
-            p.shader=null; p.color=Color.argb((vis*110).toInt(),48,48,51)
         }
-        c.drawRoundRect(shape,radius,radius,p); p.shader=null
+        GlassMaterial.surface(c,p,shape,radius,shader,materialTheme,(vis*255).toInt(),expansion)
         c.restoreToCount(glassClip)
         p.color=Color.argb((vis*255).toInt(),250,250,248)
         c.drawPath(fillPath,p)
         if(expansion>.35f)liquid.particles(c,shape,progress,motionStyle,vis*expansion)
         c.restoreToCount(saved)
-        p.style=Paint.Style.STROKE; p.strokeWidth=dp(lerp(.48f,.7f,expansion))
-        p.color=Color.WHITE; p.shader=rimShader; p.alpha=(vis*255).toInt()
-        p.alpha=(vis*255*((expansion-.18f)/.82f).coerceIn(0f,1f)).toInt()
-        if(expansion>.18f)c.drawRoundRect(shape,radius,radius,p); p.shader=null; p.style=Paint.Style.FILL
+        GlassMaterial.edge(c,p,shape,radius,materialTheme,(vis*255*expansion).toInt(),d)
         lastShape.set(shape)
         if (expansion>.35f && vis>.01f) {
             val iconReveal=((expansion-.35f)/.65f).coerceIn(0f,1f)
