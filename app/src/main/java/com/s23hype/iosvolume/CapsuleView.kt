@@ -19,6 +19,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private val liquid = LiquidFill()
     private var motionStyle=1
     private var materialTheme=2
+    private var heavyGlass=false
     private val liquidMaterial=LiquidMaterial(d)
     private var waveMoving=false
     private val edgePath = Path()
@@ -127,7 +128,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         invalidate()
     }
     fun setStyle(settings: VolumeSettings) {
-        rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; materialTheme=settings.theme;backdropDirty=true;invalidate()
+        rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; materialTheme=settings.sliderTheme;heavyGlass=settings.glassStrength==1;backdropDirty=true;invalidate()
     }
     fun clearBackdrop() { frame = null; backgroundShader = null; rawShader=null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
@@ -308,7 +309,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             }
         }
         val opacity=(vis*255).toInt()
-        if(materialTheme!=2 || expansion<.20f || !liquidMaterial.draw(c,p,shape,radius,rawShader ?: shader,opacity,0x2028282a,volumeOptics=true))
+        if(materialTheme!=2 || expansion<.20f || !liquidMaterial.draw(c,p,shape,radius,rawShader ?: shader,opacity,0x2028282a,volumeOptics=true,heavy=heavyGlass))
             GlassMaterial.surface(c,p,shape,radius,shader,materialTheme,opacity,expansion)
         c.restoreToCount(glassClip)
         p.color=Color.argb((vis*255).toInt(),250,250,248)

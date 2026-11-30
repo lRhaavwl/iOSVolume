@@ -85,7 +85,7 @@ object LiquidGlassShader {
                 else normal = b.x > b.y ? float2(s.x, 0.0) : float2(0.0, s.y);
             }
             float band = clamp(1.0 + d / max(edge, 1.0), 0.0, 1.0);
-            float bend = mix(band * band * band, band * band * (3.0 - 2.0 * band), optical);
+            float bend = mix(band * band * band, band * band * band * (4.0 - 3.0 * band), optical);
             float2 offset = -normal * refraction * bend;
             float rimBand = smoothstep(-rimWidth, 0.0, d);
             float light = clamp(dot(normal, lightDir), 0.0, 1.0);
@@ -99,7 +99,8 @@ object LiquidGlassShader {
 
             half4 color;
             // Broad lens magnification through the center and the original refractive rim.
-            float2 lens = coord - p * mix(float2(0.16, 0.035), float2(0.28, 0.15), optical) + offset;
+            // Volume glass preserves the image scale in the center. Only the curved rim bends the source.
+            float2 lens = coord - p * float2(0.16, 0.035) * (1.0 - optical) + offset;
             half4 center = image.eval(lens);
             float blur = clamp(size.x * 0.018, 1.0, 4.0);
             // Two samples instead of up to five. Retain the refractive lens,
@@ -108,7 +109,7 @@ object LiquidGlassShader {
             color = mix(center, softened, half(mix(0.25, 0.10, optical)));
             if (optical > 0.5) {
                 // A small opposing RGB offset at the curved rim, not a rainbow overlay.
-                float2 split = normal * min(refraction * 0.085, 3.5) * bend;
+                float2 split = normal * min(refraction * 0.035, 1.5) * bend;
                 half4 redSample = image.eval(lens - split);
                 half4 blueSample = image.eval(lens + split);
                 color.r = mix(color.r, redSample.r, half(bend * 0.48));
@@ -168,7 +169,7 @@ object LiquidGlassShader {
         shader.setFloatUniform("lightDir", lightX, lightY)
         val optics=optical.coerceIn(0f,1f)
         shader.setFloatUniform("optical",optics)
-        val base = (minOf(width, height) * (REFRACTION_RATIO+.09f*optics)).coerceAtMost(MAX_EDGE_PX * resolution)
+        val base = if(optics>.5f) (minOf(width,height)*.19f).coerceAtMost(22f*resolution) else (minOf(width,height)*REFRACTION_RATIO).coerceAtMost(MAX_EDGE_PX*resolution)
         shader.setFloatUniform("origin", originX, originY)
         shader.setFloatUniform("size", width, height)
         val topLeft = radii[0].coerceAtLeast(0f)

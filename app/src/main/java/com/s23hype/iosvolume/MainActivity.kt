@@ -21,6 +21,9 @@ class MainActivity : Activity() {
     private lateinit var preview: PositionPreview
     private lateinit var side: GlassChoice
     private lateinit var themeChoice: GlassChoice
+    private lateinit var sliderChoice:GlassChoice
+    private lateinit var backgroundChoice:GlassChoice
+    private lateinit var strengthChoice:GlassChoice
     private lateinit var startup: GlassChoice
     private lateinit var motion: GlassChoice
     private lateinit var height: SeekBar
@@ -56,7 +59,7 @@ class MainActivity : Activity() {
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color))
         atmosphere.setMaterial(theme.toFloat(),blurSupported)
         glassViews.forEach{it.invalidate()}
-        themeChoice.material=theme.toFloat();side.material=theme.toFloat();startup.material=theme.toFloat();motion.material=theme.toFloat()
+        listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,startup,motion).forEach{it.material=theme.toFloat()}
     }
     private fun animateTheme(target:Float){
         themeAnimator?.cancel()
@@ -70,6 +73,9 @@ class MainActivity : Activity() {
         updating=true
         side.select(if(settings.right)1 else 0,animate)
         themeChoice.select(settings.theme,animate)
+        sliderChoice.select(settings.sliderTheme,animate)
+        backgroundChoice.select(settings.mixerTheme,animate)
+        strengthChoice.select(settings.glassStrength,animate)
         startup.select(if(settings.thinFirst)0 else 1,animate)
         motion.select(settings.motion,animate)
         if(height.progress!=(settings.height*100).toInt())height.progress=(settings.height*100).toInt()
@@ -142,9 +148,19 @@ class MainActivity : Activity() {
         header.addView(text("iOSVolume",34f,Color.WHITE,true).apply{gravity=Gravity.CENTER;letterSpacing=-.035f})
         header.addView(text("by s23_hype",13f,0xffa4acbd.toInt()).apply{gravity=Gravity.CENTER})
         body.addView(header)
-        val appearance=section("Glass theme")
+        val appearance=section("App theme")
         themeChoice=GlassChoice(this,listOf("Frosted Glass","Live Blur","Liquid Glass")){update(settings.copy(theme=it))}
         appearance.addView(themeChoice,LinearLayout.LayoutParams(-1,dp(48)))
+        val volumeAppearance=section("Volume appearance")
+        volumeAppearance.addView(text("Capsule & sliders",13f,0xffc7d1df.toInt()))
+        sliderChoice=GlassChoice(this,listOf("Frosted","Live Blur","Liquid Glass")){update(settings.copy(volumeTheme=it))}
+        volumeAppearance.addView(sliderChoice,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(8)})
+        volumeAppearance.addView(text("System & Apps background",13f,0xffc7d1df.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14)})
+        backgroundChoice=GlassChoice(this,listOf("Frosted","Live Blur","Liquid Glass")){update(settings.copy(mixerTheme=it))}
+        volumeAppearance.addView(backgroundChoice,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(8)})
+        volumeAppearance.addView(text("Liquid Glass intensity",13f,0xffc7d1df.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14)})
+        strengthChoice=GlassChoice(this,listOf("Soft","Heavy")){update(settings.copy(glassStrength=it))}
+        volumeAppearance.addView(strengthChoice,LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         val position=section("Volume preview")
         preview=PositionPreview(this){next->update(next,false)}
         position.addView(preview,LinearLayout.LayoutParams(-1,dp(238)))
@@ -186,7 +202,7 @@ class MainActivity : Activity() {
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         about.addView(action("Open source licenses"){showLicenses()},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         body.addView(text("Made by s23_hype",11f,0xffaab7ca.toInt()).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(20)})
-        for(choice in listOf(themeChoice,side,startup,motion)){
+        for(choice in listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,startup,motion)){
             choice.source={atmosphere.sourceFor(choice)};glassViews.add(choice)
         }
         atmosphere.onFrame={if(settings.theme==2)glassViews.forEach{if(it.isShown)it.invalidate()}}
@@ -401,9 +417,9 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
         val x=left+(right-left)*side
         val top=phone.top+h*.065f+(h*.83f-barH)*vertical
         capsule.set(x,top,x+barW,top+barH)
-        if(settings.theme!=2 || !materialLens.draw(c,p,capsule,barW/2,wallpaper,255))
-            GlassMaterial.surface(c,p,capsule,barW/2,null,settings.theme,255,expansion)
-        GlassMaterial.edge(c,p,capsule,barW/2,settings.theme,255,resources.displayMetrics.density)
+        if(settings.sliderTheme!=2 || !materialLens.draw(c,p,capsule,barW/2,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1))
+            GlassMaterial.surface(c,p,capsule,barW/2,null,settings.sliderTheme,255,expansion)
+        GlassMaterial.edge(c,p,capsule,barW/2,settings.sliderTheme,255,resources.displayMetrics.density)
         clip.reset();clip.addRoundRect(capsule,barW/2,barW/2,Path.Direction.CW)
         val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.make(capsule,level,settings.motion),p)
         liquid.particles(c,capsule,level,settings.motion,1f);c.restoreToCount(save)
