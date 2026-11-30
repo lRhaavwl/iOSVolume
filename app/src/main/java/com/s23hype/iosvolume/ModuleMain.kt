@@ -318,7 +318,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(committed && !closed && !closing) main.postDelayed(tick,48L)
     }
     private fun openMixer() {
-        if(!committed || closed || closing || mixer!=null || !mediaOnly()) return
+        if(!committed || closed || closing || mixer!=null || !mixerAllowed()) return
         val root=decor ?: return
         val old=capsule ?: return
         try {
@@ -477,13 +477,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun planned(): Rect {
         val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
-        val minY = px(36f).coerceAtMost((bounds.height()-px(264f)).coerceAtLeast(0))
-        val maxY = (bounds.height()-px(264f)-px(24f)).coerceAtLeast(minY)
+        val minY = px(36f).coerceAtMost((bounds.height()-px(230f)).coerceAtLeast(0))
+        val maxY = (bounds.height()-px(230f)-px(24f)).coerceAtLeast(minY)
         val top = bounds.top + (minY+(maxY-minY)*settings.height).toInt()
         val left = if (settings.right) bounds.right-px(100f) else bounds.left
-        if(mixer==null) return Rect(left, top, left+px(100f), top+px(264f))
+        if(mixer==null) return Rect(left, top, left+px(100f), top+px(230f))
         val mw=px(300f).coerceAtMost(bounds.width())
-        val mh=px(304f).coerceAtMost(bounds.height())
+        val mh=px(346f).coerceAtMost(bounds.height())
         val mx=if(settings.right) bounds.right-mw else bounds.left
         val my=(top-px(24f)).coerceIn(bounds.top,(bounds.bottom-mh).coerceAtLeast(bounds.top))
         return Rect(mx,my,mx+mw,my+mh)
@@ -493,7 +493,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         // One capture at a time, paced by elapsed time instead of waiting 100 ms
         // after every callback. Spring geometry is always display-vsync driven.
         val now = SystemClock.uptimeMillis()
-        val interval = if(mixer!=null) 48L else if (capsule?.isAdjusting() == true) 33L else 17L
+        val interval = if(mixer!=null) 17L else if (capsule?.isAdjusting() == true) 17L else 9L
         val wait = interval-(now-lastCaptureStart)
         if (wait>0L) { main.postDelayed(tick,wait); return }
         lastCaptureStart=now
@@ -511,10 +511,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 val target=planned()
                 if(root.width<target.width()-px(8f) || root.height<target.height()-px(8f)) { main.postDelayed(tick,24L); return }
                 Rect(loc[0],loc[1],loc[0]+root.width,loc[1]+root.height)
-            } else Rect(loc[0], loc[1] + px(8f), loc[0] + px(94f), loc[1] + px(261f))
+            } else Rect(loc[0], loc[1] + px(8f), loc[0] + px(94f), loc[1] + px(225f))
             r.inset(-px(16f), -px(16f)); if (!r.intersect(bounds)) { close(); return }
             val display = root.display?.displayId ?: 0
-            pending = true; val id = ++serial; val scale = if(mixer!=null) .42f else .50f
+            pending = true; val id = ++serial; val scale = if(mixer!=null) .35f else .45f
             main.postDelayed({ if (!closed && pending && id == serial) { pending = false; serial++; retry() } }, 350L)
             worker.post {
                 val started = ScreenCaptureBridge.capture(display, r, scale, arrayOf(surface), true) { bitmap ->
@@ -540,7 +540,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             else capsule?.setBackdrop(bitmap,source,sx,sy)
                             hasBackdrop = true
                             misses = 0
-                            val period = if(mixer!=null) 48L else if (capsule?.isAdjusting() == true) 33L else 17L
+                            val period = if(mixer!=null) 17L else if (capsule?.isAdjusting() == true) 17L else 9L
                             main.postDelayed(tick,(period-(SystemClock.uptimeMillis()-lastCaptureStart)).coerceAtLeast(1L))
                         } catch (e: Throwable) { Log.e("iOSVolume", "Rendering setup failed", e); close() }
                     }
@@ -586,7 +586,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             gravity = Gravity.TOP or Gravity.LEFT
             val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
             val target = planned()
-            x = target.left-bounds.left; y = target.top-bounds.top; width = px(100f); height = px(264f)
+            x = target.left-bounds.left; y = target.top-bounds.top; width = px(100f); height = px(230f)
             dimAmount = 0f
             flags = flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
             setBlurBehindRadius(0)
@@ -614,7 +614,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val screen = IntArray(2); root.getLocationOnScreen(screen)
         // Samsung's native entrance translation can be large. Validate the
         // actual drawn view and window size, not its transient screen coordinates.
-        if (window?.attributes?.width != px(100f) || window?.attributes?.height != px(264f)) return
+        if (window?.attributes?.width != px(100f) || window?.attributes?.height != px(230f)) return
         try {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             window?.setBackgroundBlurRadius(0)

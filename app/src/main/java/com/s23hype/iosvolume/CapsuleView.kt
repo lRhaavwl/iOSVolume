@@ -13,11 +13,6 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private val d = resources.displayMetrics.density
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shape = RectF()
-    private val moreRect = RectF()
-    private val moreGlass = LiquidGlassShader.create()
-    private val morePaint=Paint(Paint.ANTI_ALIAS_FLAG)
-    private var moreVisible=false
-    private var morePressed=false
     private val clip = Path()
     private val edgePath = Path()
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -56,7 +51,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         }
     }
     fun cancelGesture() {
-        removeCallbacks(longPress); removeCallbacks(compact); dragging=false; morePressed=false; stretchTarget=0f; stretchUntil=0L
+        removeCallbacks(longPress); removeCallbacks(compact); dragging=false; stretchTarget=0f; stretchUntil=0L
     }
     private var shown = 0f
     private var showTarget = 1f
@@ -100,7 +95,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun markHandedOff() { handedOff = true }
     fun open(startCompact: Boolean = true) {
         shown = .78f; expanded = if (startCompact) 0f else .80f; showTarget = 1f
-        shapeVelocity=0f; showVelocity=0f; removeCallbacks(compact); morePressed=false; moreVisible=false
+        shapeVelocity=0f; showVelocity=0f; removeCallbacks(compact)
         if(!startCompact) scheduleCompact(2000L)
         compactMode = startCompact; presses = if (startCompact) 2 else 1
         expandTarget = if (startCompact) 0f else 1f
@@ -146,7 +141,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         start()
     }
     fun isAdjusting(): Boolean = dragging || abs(target-level) > .003f || abs(velocity) > .03f || abs(stretch-stretchTarget) > .025f
-    private val compact = Runnable { if (!dragging && !morePressed && showTarget > 0f) { compactMode=true; expandTarget = 0f; start() } }
+    private val compact = Runnable { if (!dragging && showTarget > 0f) { compactMode=true; expandTarget = 0f; start() } }
     private fun scheduleCompact(delay: Long) { compactAt = SystemClock.uptimeMillis()+delay; removeCallbacks(compact); postDelayed(compact, delay) }
     private fun start() { if (!ticking) { ticking = true; last = 0L; postOnAnimation(step) } }
     private val step = object : Runnable {
@@ -206,7 +201,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val shader = backgroundShader
         val geometryChanged = shape != lastShape
         if (geometryChanged || rimShader == null) {
-            rimShader = LinearGradient(shape.left,shape.top,shape.right,shape.bottom,intArrayOf(0x99ffffff.toInt(),0x73000000,0x80000000.toInt(),0x99ffffff.toInt()),floatArrayOf(0f,.19f,.80f,1f),Shader.TileMode.CLAMP)
+            rimShader = LinearGradient(shape.left,shape.top,shape.right,shape.bottom,intArrayOf(0xb5dcefff.toInt(),0x70477b9c,0x80545c91.toInt(),0x9bb6a6e8.toInt()),floatArrayOf(0f,.19f,.80f,1f),Shader.TileMode.CLAMP)
         }
         val saved = c.save()
         c.clipPath(clip)
@@ -227,24 +222,23 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             }
             if (geometryChanged || backdropDirty) {
                 radii.fill(radius)
-                LiquidGlassShader.update(glass,shape.left,shape.top,w,h,radii,Color.argb(48,40,40,42),glassStyle,d)
+                LiquidGlassShader.update(glass,shape.left,shape.top,w,h,radii,Color.argb(82,26,32,48),glassStyle,d)
                 backdropDirty=false
             }
             p.color=Color.WHITE; p.shader=glass; p.alpha=(vis*255).toInt()
         } else {
             // Temporary translucent first frame only, while the real backdrop is acquired.
-            p.shader=null; p.color=Color.argb((vis*92).toInt(),55,50,48)
+            p.shader=null; p.color=Color.argb((vis*125).toInt(),29,35,51)
         }
         c.drawRoundRect(shape,radius,radius,p); p.shader=null
         c.restoreToCount(glassClip)
-        p.color=Color.argb((vis*255).toInt(),250,250,248)
+        p.color=Color.argb((vis*255).toInt(),243,248,255)
         c.drawRect(shape.left,fillTop,shape.right,shape.bottom,p)
         c.restoreToCount(saved)
         p.style=Paint.Style.STROKE; p.strokeWidth=dp(lerp(.48f,.7f,expansion))
         p.color=Color.WHITE; p.shader=rimShader; p.alpha=(vis*255).toInt()
         c.drawRoundRect(shape,radius,radius,p); p.shader=null; p.style=Paint.Style.FILL
         lastShape.set(shape)
-        drawMore(c,expansion,vis)
         if (expansion>.35f && vis>.01f) {
             val a=vis*((expansion-.35f)/.65f).coerceIn(0f,1f)
             val centerX=shape.centerX()
@@ -257,32 +251,6 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             speaker.draw(c,centerX,centerY,dp(.84f)*expansion,level,p.color)
             c.restoreToCount(iconSave)
         }
-    }
-    private fun drawMore(c:Canvas,expansion:Float,vis:Float) {
-        val a=((expansion-.48f)/.52f).coerceIn(0f,1f)*vis
-        moreVisible=expansion>.78f && !compactMode && vis>.8f
-        if(a<.01f){ moreRect.setEmpty(); return }
-        val w=shape.width(); val h=dp(lerp(12f,36f,expansion))
-        val top=shape.bottom+dp(7f)
-        moreRect.set(shape.centerX()-w/2,top,shape.centerX()+w/2,top+h)
-        val r=min(w,h)*.46f
-        val shader=backgroundShader
-        morePaint.style=Paint.Style.FILL
-        if(shader!=null && c.isHardwareAccelerated) {
-            // Separate shader: never overwrite the main capsule's uniforms.
-            radii.fill(r)
-            LiquidGlassShader.update(moreGlass,moreRect.left,moreRect.top,w,h,radii,Color.argb(82,45,45,50),glassStyle,d)
-            moreGlass.setInputShader("image",shader)
-            morePaint.color=Color.WHITE; morePaint.shader=moreGlass; morePaint.alpha=(a*255).toInt()
-        } else {
-            morePaint.shader=null; morePaint.color=Color.argb((a*135).toInt(),62,62,69)
-        }
-        c.drawRoundRect(moreRect,r,r,morePaint); morePaint.shader=null
-        morePaint.style=Paint.Style.STROKE; morePaint.strokeWidth=dp(.6f)
-        morePaint.color=Color.argb((a*95).toInt(),255,255,255)
-        c.drawRoundRect(moreRect,r,r,morePaint)
-        morePaint.style=Paint.Style.FILL; morePaint.color=Color.argb((a*245).toInt(),250,250,252)
-        for(i in -1..1) c.drawCircle(moreRect.centerX()+i*dp(6f),moreRect.centerY(),dp(1.8f),morePaint)
     }
     private fun drawEdgePulse(c: Canvas, expansion: Float, vis: Float, cy: Float) {
         // A short, inward-curving screen-edge response, separate from the slider.
@@ -304,20 +272,15 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun handle(e: MotionEvent): Boolean {
         when(e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if(moreVisible && moreRect.contains(e.x,e.y)) {
-                    morePressed=true; removeCallbacks(compact); return true
-                }
                 if(!(shape.contains(e.x,e.y) || (compactMode && e.y>=shape.top-dp(10f) && e.y<=shape.bottom+dp(10f) && abs(e.x-shape.centerX())<=dp(24f)))) return false
-                val wasCompact=compactMode
                 dragging=true; compactMode=false; presses=0; edgePulseTarget=0f; edgeUntil=0L
                 onExpandedByTouch?.invoke(); removeCallbacks(compact); expandTarget=1f
                 hasDragged=false; downX=e.x; downY=e.y; downLevel=level; longFired=false
                 removeCallbacks(longPress)
-                if(!wasCompact) postDelayed(longPress,430L)
+                postDelayed(longPress,430L)
                 start(); return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if(morePressed) return true
                 if(dragging) {
                     if(abs(e.y-downY)>dp(6f) || abs(e.x-downX)>dp(6f)) { hasDragged=true; removeCallbacks(longPress) }
                     if(hasDragged) {
@@ -336,12 +299,6 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             }
             MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
-                if(morePressed) {
-                    morePressed=false
-                    if(e.actionMasked==MotionEvent.ACTION_UP && moreRect.contains(e.x,e.y)) onLongPress?.invoke()
-                    else scheduleCompact(2000L)
-                    return true
-                }
                 if(longFired) { longFired=false; return true }
                 if(dragging) {
                     dragging=false; stretchTarget=0f; stretchUntil=0L; start()
