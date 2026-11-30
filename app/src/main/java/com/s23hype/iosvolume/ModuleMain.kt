@@ -202,6 +202,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         private val mixerBlur by lazy { MixerBackdropBlur() }
         private val settingsWorker by lazy { Handler(HandlerThread("iOSVolumeSettings").apply { start() }.looper) }
         @Volatile private var cachedSettings = VolumeSettings()
+        @Volatile private var haveCachedSettings=false
     }
     private val main = Handler(Looper.getMainLooper())
     private val window = dialog.window
@@ -226,6 +227,26 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var oldOutline: android.view.ViewOutlineProvider? = null
     private var oldClipToOutline = false
     private var lastCaptureStart = 0L
+    private var captureScale=.45f
+    private var captureCost=8f
+    private var statSince=0L
+    private var statFrames=0
+    private fun captureInterval():Long = if(requestedRefresh>=110f) 8L else 16L
+    private fun recordBackdrop() {
+        val now=SystemClock.uptimeMillis()
+        val cost=(now-lastCaptureStart).coerceAtLeast(1L).toFloat()
+        captureCost=captureCost*.85f+cost*.15f
+        if(mixer!=null) {
+            if(captureCost>17f)captureScale=(captureScale-.025f).coerceAtLeast(.30f)
+            else if(captureCost<10f)captureScale=(captureScale+.01f).coerceAtMost(.45f)
+        }
+        if(statSince==0L)statSince=now
+        statFrames++
+        if(now-statSince>=1500L) {
+            Log.i("iOSVolume", "Backdrop FPS=${statFrames*1000f/(now-statSince)}; capture ms=$captureCost; scale=$captureScale; display Hz=${decor?.display?.refreshRate}")
+            statFrames=0;statSince=now
+        }
+    }
     private var lastPinnedAt = 0L
     private var lastKeyActivity=0L
     private var lastCaptureX=Int.MIN_VALUE
@@ -266,6 +287,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         }
     }
     private var settings = cachedSettings
+    private var settingsLoaded=haveCachedSettings
     private var latestState: Any? = null
     private var firstDrawRoot: View? = null
     private val firstDraw = ViewTreeObserver.OnPreDrawListener {
@@ -283,10 +305,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         settingsWorker.post {
             val next = VolumeSettings.read(dialog.context)
             cachedSettings = next
+            haveCachedSettings=true
             main.post {
                 if (closed || id != settingsSerial) return@post
                 val moved = next.right != settings.right || next.height != settings.height
-                settings = next
+                settings = next;settingsLoaded=true
                 if (installed) {
                     capsule?.setStyle(settings)
                     mixer?.setMotion(settings.motion)
@@ -328,6 +351,21 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         }
         true
     }
+    private val initialPosition=ViewTreeObserver.OnPreDrawListener {
+        if(closed || committed) true else {
+            val root=decor
+            if(root==null)true else {
+                pinWindow()
+                val xy=IntArray(2);root.getLocationOnScreen(xy)
+                val target=planned()
+                val ready=kotlin.math.abs(xy[0]-target.left)<=px(8f) &&
+                    kotlin.math.abs(root.width-target.width())<=px(8f) &&
+                    kotlin.math.abs(root.height-target.height())<=px(12f)
+                if(!ready)root.postInvalidateOnAnimation()
+                ready
+            }
+        }
+    }
     private var decor: FrameLayout? = null
     private var capsule: CapsuleView? = null
     private var mixer: GlassMixerView? = null
@@ -365,7 +403,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun resetCapture() {
         serial++; pending=false; hasBackdrop=false; misses=0
         main.removeCallbacks(tick)
-        if(committed && !closed && !closing) main.postDelayed(tick,48L)
+        if(committed && !closed && !closing) main.postDelayed(tick,8L)
     }
     private fun openMixer(fromTouch:Boolean = true) {
         if(!committed || closed || closing || mixer!=null || !mixerAllowed()) return
@@ -477,6 +515,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun preparePanel() {
         if (closed || installed) return
+        if(!settingsLoaded && SystemClock.uptimeMillis()-startedAt<100L){main.removeCallbacks(prepare);main.postDelayed(prepare,12L);return}
         try {
             val root = window?.decorView as? FrameLayout
             if (dialog.isShowing && mediaOnly() && root != null && root.isAttachedToWindow) {
@@ -547,7 +586,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         // One capture at a time, paced by elapsed time instead of waiting 100 ms
         // after every callback. Spring geometry is always display-vsync driven.
         val now = SystemClock.uptimeMillis()
-        val interval = if(mixer!=null) 75L else if (capsule?.isAdjusting() == true) 100L else 40L
+        val interval = captureInterval()
         val wait = interval-(now-lastCaptureStart)
         if (wait>0L) { main.postDelayed(tick,wait); return }
         lastCaptureStart=now
@@ -574,7 +613,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val display = root.display?.displayId ?: 0
             pending = true; val id = ++serial
             val forMixer=mixer!=null
-            val scale=if(forMixer) .60f else .45f
+            val scale=if(forMixer) captureScale else .40f
             main.postDelayed({ if (!closed && pending && id == serial) { pending = false; serial++; retry() } }, if(forMixer) 700L else 350L)
             worker.post {
                 val started = ScreenCaptureBridge.capture(display, r, scale, arrayOf(surface), true) { captured ->
@@ -622,7 +661,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             else capsule?.setBackdrop(bitmap,source,sx,sy)
                             hasBackdrop = true
                             misses = 0
-                            val period = if(mixer!=null) 75L else if (capsule?.isAdjusting() == true) 100L else 40L
+                            recordBackdrop()
+                            val period = captureInterval()
                             main.postDelayed(tick,(period-(SystemClock.uptimeMillis()-lastCaptureStart)).coerceAtLeast(1L))
                         } catch (e: Throwable) { Log.e("iOSVolume", "Rendering setup failed", e); close() }
                     }
@@ -663,6 +703,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         root.setPadding(0,0,0,0)
         root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
         capsule = v
+        root.viewTreeObserver.addOnPreDrawListener(initialPosition)
         // Do not hide any native children until a visible glass frame is confirmed.
         w.attributes = WindowManager.LayoutParams().apply {
             copyFrom(w.attributes)
@@ -698,7 +739,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val screen = IntArray(2); root.getLocationOnScreen(screen)
         // Samsung's native entrance translation can be large. Validate the
         // actual drawn view and window size, not its transient screen coordinates.
-        if (window?.attributes?.width != px(100f) || window?.attributes?.height != px(230f)) return
+        if (window?.attributes?.width != px(100f) || window?.attributes?.height != px(230f) || kotlin.math.abs(screen[0]-planned().left)>px(8f)) return
         try {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             window?.setBackgroundBlurRadius(0)
@@ -710,21 +751,22 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             root.clipToOutline = false
             root.setPadding(0, 0, 0, 0)
             committed = true
+            runCatching { root.viewTreeObserver.removeOnPreDrawListener(initialPosition) }
             v.markHandedOff()
             suppressNative()
             pinWindow()
             root.viewTreeObserver.addOnPreDrawListener(hideStock)
             main.removeCallbacks(readinessTimeout)
             // Never sample the native panel during the initial handoff.
-            main.postDelayed(tick, 48L)
+            main.postDelayed(tick, 8L)
             Log.i("iOSVolume", "Visible capsule confirmed; starting glass capture")
             // Single press opens the normal capsule; double tap enters edge mode.
             // Mixer opens only on an explicit hold on the capsule.
         } catch (e: Throwable) { Log.e("iOSVolume", "Handoff failed", e); close() }
     }
-    fun ownsWindow(candidate:Any?):Boolean = committed && !closed && window===candidate
+    fun ownsWindow(candidate:Any?):Boolean = installed && !closed && window===candidate
     fun constrainAttributes(a:WindowManager.LayoutParams) {
-        if(!committed || closed)return
+        if(!installed || closed)return
         val bounds=(dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
         val target=planned()
         a.gravity=Gravity.TOP or Gravity.LEFT
@@ -821,6 +863,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         stopWatchingFirstDraw()
         if (observerRegistered) runCatching { dialog.context.contentResolver.unregisterContentObserver(settingsObserver) }
         observerRegistered = false; settingsSerial++
+        runCatching { decor?.viewTreeObserver?.removeOnPreDrawListener(initialPosition) }
         runCatching { decor?.viewTreeObserver?.removeOnPreDrawListener(hideStock) }
         capsule?.dispose(); capsule?.let { decor?.removeView(it) }; capsule = null
         originals.forEach { (v, state) -> v.alpha = state.alpha; v.visibility = state.visibility }; originals.clear()

@@ -34,6 +34,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var frame: Bitmap? = null
     private val glassStyle = LiquidGlassStyle(refraction=1.10f,reflection=.35f,rim=.35f,shadow=1.15f)
     private val radii = FloatArray(4)
+    private val rimColors=intArrayOf(0x99ffffff.toInt(),0x73000000,0x80000000.toInt(),0x99ffffff.toInt())
+    private val rimStops=floatArrayOf(0f,.19f,.80f,1f)
     private val lastShape = RectF()
     private var backdropDirty = true
     private var rimShader: LinearGradient? = null
@@ -87,7 +89,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private fun lerp(a: Float,b: Float,t: Float) = a + (b-a)*t
     fun setBackdrop(bitmap: Bitmap, rect: Rect, sampleScale: Float, sampleScaleY: Float) {
         frame = bitmap; crop = Rect(rect); scale = sampleScale; scaleY = sampleScaleY
-        backgroundShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        backgroundShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }
         backdropDirty = true
         invalidate()
     }
@@ -97,7 +99,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun clearBackdrop() { frame = null; backgroundShader = null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
     fun open(startCompact: Boolean = false) {
-        shown = .78f; expanded = if (startCompact) 0f else .80f; showTarget = 1f
+        shown = .55f; expanded = if (startCompact) 0f else 1f; showTarget = 1f
         shapeVelocity=0f; showVelocity=0f; removeCallbacks(compact)
         liquid.reset(level);waveMoving=false
         
@@ -195,7 +197,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         // Compact state is a rounded glass tab, partially tucked into the edge.
         val w = dp(lerp(7.5f,58f,t) - 1.4f*abs(elastic)*expansion) * lerp(.96f,1f,vis)
         val baseH = dp(lerp(146f,166f,t) + 7f*progress*expansion)
-        val fromEdge = dp(lerp(7f,43f,t)) - (1f-vis)*dp(lerp(9f,80f,expansion))
+        val fromEdge = dp(lerp(7f,43f,t)) - (1f-vis)*dp(lerp(9f,20f,expansion))
         val centerX = if (rightSide) width-fromEdge else fromEdge
         // Both directions elongate the capsule; downward feedback no longer shortens it.
         val strength = lerp(.22f,1f,expansion)
@@ -211,7 +213,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val shader = backgroundShader
         val geometryChanged = shape != lastShape
         if (geometryChanged || rimShader == null) {
-            rimShader = LinearGradient(shape.left,shape.top,shape.right,shape.bottom,intArrayOf(0x99ffffff.toInt(),0x73000000,0x80000000.toInt(),0x99ffffff.toInt()),floatArrayOf(0f,.19f,.80f,1f),Shader.TileMode.CLAMP)
+            rimShader = LinearGradient(shape.left,shape.top,shape.right,shape.bottom,rimColors,rimStops,Shader.TileMode.CLAMP)
         }
         val saved = c.save()
         c.clipPath(clip)

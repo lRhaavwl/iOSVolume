@@ -207,7 +207,7 @@ internal class GlassMixerView(
     fun setBackdrop(bitmap:Bitmap,rect:Rect,x:Float,y:Float) {
         if(disposed) return
         backdrop=BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }
-        crop=Rect(rect); sx=x; sy=y; shaderDirty=true
+        crop.set(rect); sx=x; sy=y; shaderDirty=true
         glassSurface.postInvalidateOnAnimation()
     }
     fun open() { animateTo(1f,480L,true,null) }
