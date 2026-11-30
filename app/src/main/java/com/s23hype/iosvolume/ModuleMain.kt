@@ -203,7 +203,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun observeKey(state: Any?) {
         if (burst.observe(state,SystemClock.uptimeMillis())) {
             pressCount=burst.count()
-            if(mixer==null) capsule?.setPressCount(pressCount)
+            if(mixer==null) { capsule?.setPressCount(pressCount); refreshPostMixerDismiss() }
             else if(!mixerClosing) touchMixerTimeout()
             Log.d("iOSVolume","Key down; compact=${pressCount>=2}")
         }
@@ -212,7 +212,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         // Controller callbacks may repeat while held. They refresh the level only.
         if (!closed && !closing && installed) {
             if(mixer!=null && !mixerClosing) touchMixerTimeout()
-            else if(mixerGraceUntil>SystemClock.uptimeMillis()) main.removeCallbacks(postMixerDismiss)
+            else refreshPostMixerDismiss()
             updateVolume()
         }
     }
@@ -287,9 +287,21 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var mixerGraceUntil = 0L
     private var mixerOriginalFlags: Int? = null
     private val mixerTimeout=Runnable { closeMixer() }
+    private var ownDismissAfterMixer=false
+    private val finishDismiss=Runnable {
+        if(!closed && mixer==null && dialog.isShowing) runCatching { dialog.dismiss() }
+    }
     private val postMixerDismiss=Runnable {
         if(!closed && mixer==null && dialog.isShowing) {
+            ownDismissAfterMixer=false
             runCatching { dialog.field("panelView").call("startDismissAnimation") }
+            main.postDelayed(finishDismiss,600L)
+        }
+    }
+    private fun refreshPostMixerDismiss() {
+        if(ownDismissAfterMixer && mixer==null && !closed && !closing) {
+            main.removeCallbacks(postMixerDismiss)
+            main.postDelayed(postMixerDismiss,1800L)
         }
     }
     private fun mixerAllowed() = !keyguard.isKeyguardLocked &&
@@ -315,7 +327,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             mixer=view; mixerClosing=false; ignoreOpeningTouch=true
             mixerOriginalFlags=window?.attributes?.flags
             touchMixerTimeout()
-            main.removeCallbacks(postMixerDismiss)
+            main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss); ownDismissAfterMixer=false
             root.addView(view,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT,Gravity.TOP or Gravity.LEFT))
             old.cancelGesture(); old.visibility=View.INVISIBLE
             lastPinnedAt=0L; pinWindow()
@@ -324,7 +336,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             Log.i("iOSVolume","Glass mixer opened")
         } catch(e:Throwable) {
             Log.e("iOSVolume","Mixer initialization failed",e)
-            restoreCapsule(false)
+            if(mixer!=null) restoreCapsule(false)
         }
     }
     private fun closeMixer() {
@@ -357,8 +369,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             old.open(false); old.setVolume(volume())
             lastPinnedAt=0L; pinWindow(); resetCapture()
             if(scheduleDismiss) {
-                main.removeCallbacks(postMixerDismiss)
-                main.postDelayed(postMixerDismiss,1800L)
+                ownDismissAfterMixer=true
+                refreshPostMixerDismiss()
             }
         } catch(e:Throwable) { Log.e("iOSVolume","Mixer restore failed",e); close() }
     }
@@ -449,7 +461,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 val previous = lastObserved
                 lastObserved = current
                 if (previous >= 0) lastDirection = current.compareTo(previous)
-                if(mixer==null) capsule?.setVolume(current.toFloat() / maxVolume)
+                if(mixer==null) { capsule?.setVolume(current.toFloat() / maxVolume); refreshPostMixerDismiss() }
                 else if(!mixerClosing) touchMixerTimeout()
 
             }
@@ -683,7 +695,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     true
                 }
             } else {
-                if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN) main.removeCallbacks(postMixerDismiss)
+                refreshPostMixerDismiss()
                 v.handle(event)
             }
         } catch (e: Throwable) { Log.e("iOSVolume","Touch failed",e); close(); false }
@@ -700,7 +712,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     fun close() {
         if (closed) return
         closed = true; pending = false; serial++; main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume)
-        main.removeCallbacks(mixerTimeout); main.removeCallbacks(postMixerDismiss)
+        main.removeCallbacks(mixerTimeout); main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss)
+        ownDismissAfterMixer=false
         mixer?.dispose(); mixer?.let { decor?.removeView(it) }; mixer=null
         stopWatchingFirstDraw()
         if (observerRegistered) runCatching { dialog.context.contentResolver.unregisterContentObserver(settingsObserver) }

@@ -41,6 +41,7 @@ internal class GlassMixerView(
     private var sy=1f
     private var progress=0f
     private var active=-1
+    private var lastWritten=-1
     private var animator:ValueAnimator?=null
     private var disposed=false
     private var failed=false
@@ -197,23 +198,26 @@ internal class GlassMixerView(
         if(tr.width()<=0f)return
         val fraction=((x-tr.left)/tr.width()).coerceIn(0f,1f)
         val value=(fraction*maxima[i]).roundToInt().coerceIn(minima[i],maxima[i])
+        if(lastWritten==value) return
+        lastWritten=value
         try {
-            if(audio.getStreamVolume(streams[i])!=value) audio.setStreamVolume(streams[i],value,0)
+            if((levels[i]*maxima[i]).roundToInt()!=value) audio.setStreamVolume(streams[i],value,0)
             levels[i]=audio.getStreamVolume(streams[i]).toFloat()/maxima[i]
         } catch(e:Throwable) { android.util.Log.w("iOSVolume","Stream adjustment rejected: "+names[i],e) }
-        refreshLevels(true); invalidate()
+        refreshLevels(); invalidate()
     }
     fun handle(e:MotionEvent) {
         activity()
         when(e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if(!box.contains(e.x,e.y) || (e.x>box.right-dp(48f) && e.y<box.top+dp(44f))) { close(); return }
+                lastWritten=-1
                 active=rows.indexOfFirst { it.contains(e.x,e.y) }
                 if(active>=0 && e.x>=tracks[active].left-dp(8f)) adjust(e.x)
                 else active=-1
             }
             MotionEvent.ACTION_MOVE -> if(active>=0)adjust(e.x)
-            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> { active=-1; refreshLevels(true) }
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> { active=-1; lastWritten=-1; refreshLevels(true) }
         }
     }
 }
