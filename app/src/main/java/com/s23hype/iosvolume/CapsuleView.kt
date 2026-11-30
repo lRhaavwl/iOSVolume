@@ -14,6 +14,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shape = RectF()
     private val clip = Path()
+    private val edgePath = Path()
+    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var edgePulse = 0f
+    private var edgePulseTarget = 0f
+    private var edgeVelocity = 0f
+    private var edgeUntil = 0L
     private val speaker = SpeakerGlyph()
     private val loc = IntArray(2)
     private val matrix = Matrix()
@@ -71,15 +77,22 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     }
     fun clearBackdrop() { frame = null; backgroundShader = null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
-    fun open() {
-        shown = .80f; expanded = .25f; showTarget = 1f; expandTarget = 1f
-        compactMode = false; presses = 1
+    fun open(startCompact: Boolean = false) {
+        shown = .80f; expanded = if (startCompact) 0f else .25f; showTarget = 1f
+        compactMode = startCompact; presses = if (startCompact) 3 else 1
+        expandTarget = if (startCompact) 0f else 1f
         stretch = 0f; stretchVelocity = 0f; stretchTarget = 0f; stretchUntil = 0L
+        pulseEdge()
+        start()
+    }
+    private fun pulseEdge() {
+        edgePulseTarget = 1f
+        edgeUntil = SystemClock.uptimeMillis()+95L
         start()
     }
     fun collapse() {
         expandTarget = 0f; showTarget = 0f
-        stretchTarget = 0f; stretchUntil = 0L; start()
+        stretchTarget = 0f; stretchUntil = 0L; edgePulseTarget = 0f; edgeUntil = 0L; start()
     }
     fun dispose() { ticking = false; removeCallbacks(step); removeCallbacks(compact); frame = null; backgroundShader = null }
     fun setVolume(v: Float) {
@@ -98,6 +111,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         presses = count.coerceAtLeast(1)
         if (presses >= 3) compactMode = true
         expandTarget = if (compactMode) 0f else 1f
+        if (direction != 0 || count > 1) pulseEdge()
         if (direction != 0) {
             stretchTarget = direction.coerceIn(-1,1)*.86f
             stretchUntil = SystemClock.uptimeMillis()+145L
@@ -115,6 +129,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             val elapsed = if (last == 0L) 1f/120f else ((now-last)/1e9f).coerceIn(.001f,.10f)
             last = now
             if (!dragging && SystemClock.uptimeMillis() >= stretchUntil) stretchTarget = 0f
+            if (SystemClock.uptimeMillis() >= edgeUntil) edgePulseTarget = 0f
             val steps = ceil(elapsed * 120f).toInt().coerceIn(1,12)
             val dt = elapsed / steps
             repeat(steps) {
@@ -123,9 +138,11 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                 showVelocity += ((showTarget-shown)*650f - showVelocity*42f)*dt; shown += showVelocity*dt
                 stretchVelocity += ((stretchTarget-stretch)*650f - stretchVelocity*34f)*dt
                 stretch += stretchVelocity*dt
+                edgeVelocity += ((edgePulseTarget-edgePulse)*820f-edgeVelocity*39f)*dt
+                edgePulse += edgeVelocity*dt
             }
             invalidate()
-            if (abs(shown-showTarget)<.002f && abs(showVelocity)<.01f && abs(expanded-expandTarget)<.002f && abs(shapeVelocity)<.01f && abs(level-target)<.002f && abs(velocity)<.01f && abs(stretch-stretchTarget)<.002f && abs(stretchVelocity)<.01f && (dragging || stretchTarget==0f)) { shown=showTarget; expanded=expandTarget; level=target; stretch=stretchTarget; ticking=false; invalidate() }
+            if (abs(shown-showTarget)<.002f && abs(showVelocity)<.01f && abs(expanded-expandTarget)<.002f && abs(shapeVelocity)<.01f && abs(level-target)<.002f && abs(velocity)<.01f && abs(stretch-stretchTarget)<.002f && abs(stretchVelocity)<.01f && (dragging || stretchTarget==0f) && edgePulseTarget==0f && abs(edgePulse)<.003f && abs(edgeVelocity)<.02f) { shown=showTarget; expanded=expandTarget; level=target; stretch=stretchTarget; edgePulse=0f; edgeVelocity=0f; ticking=false; invalidate() }
             if (ticking) postOnAnimation(this)
         }
     }
@@ -143,20 +160,23 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         // as volume changes and the body expands horizontally from its center.
         val progress = level.coerceIn(0f,1f)
         val expansion = t.coerceIn(0f,1f)
-        val w = dp(lerp(9f,58f,t) - 1.4f*abs(elastic)*expansion) * lerp(.85f,1f,vis)
-        val baseH = dp(lerp(110f,166f,t) + 7f*progress*expansion)
-        val fromEdge = dp(lerp(5f,43f,t)) - (1f-vis)*dp(5f)
+        // Compact state is a rounded glass tab, partially tucked into the edge.
+        val w = dp(lerp(25f,58f,t) - 1.4f*abs(elastic)*expansion) * lerp(.90f,1f,vis)
+        val baseH = dp(lerp(82f,166f,t) + 7f*progress*expansion)
+        val fromEdge = dp(lerp(8f,43f,t)) - (1f-vis)*dp(13f)
         val centerX = if (rightSide) width-fromEdge else fromEdge
         // Both directions elongate the capsule; downward feedback no longer shortens it.
-        val strength = lerp(.38f,1f,expansion)
+        val strength = lerp(.22f,1f,expansion)
         val up = max(elastic,0f)*dp(17f)*strength
         val down = max(-elastic,0f)*dp(17f)*strength
-        val bottom = dp(198f)+down
-        val top = dp(198f)-baseH-up
+        val anchor = dp(lerp(159f,198f,expansion))
+        val bottom = anchor+down
+        val top = anchor-baseH-up
         shape.set(centerX-w*.5f,top,centerX+w*.5f,bottom)
         val h = shape.height()
         val radius = w*.5f
         clip.reset(); clip.addRoundRect(shape,radius,radius,Path.Direction.CW)
+        drawEdgePulse(c, expansion, vis, shape.centerY())
         val shader = backgroundShader
         val geometryChanged = shape != lastShape
         if (geometryChanged || rimShader == null) {
@@ -204,9 +224,26 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             speaker.draw(c,centerX,centerY,dp(.95f)*lerp(.85f,1f,expansion),level,p.color)
         }
     }
+    private fun drawEdgePulse(c: Canvas, expansion: Float, vis: Float, cy: Float) {
+        // A short, inward-curving screen-edge response, separate from the slider.
+        // Fade out in compact mode so it cannot look like a second volume bar.
+        val amount = edgePulse.coerceIn(0f,1f)*expansion*vis
+        if (amount < .015f) return
+        val edge = if (rightSide) width.toFloat() else 0f
+        val sign = if (rightSide) -1f else 1f
+        val depth = dp(8f)*amount*sign
+        val half = dp(38f)
+        edgePath.reset()
+        edgePath.moveTo(edge,cy-half)
+        edgePath.cubicTo(edge,cy-half*.65f,edge+depth,cy-half*.45f,edge+depth,cy)
+        edgePath.cubicTo(edge+depth,cy+half*.45f,edge,cy+half*.65f,edge,cy+half)
+        edgePath.close()
+        edgePaint.color = Color.argb((amount*215f).toInt(),0,0,0)
+        c.drawPath(edgePath,edgePaint)
+    }
     fun handle(e: MotionEvent): Boolean {
         when(e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { if (!(shape.contains(e.x,e.y) || (compactMode && e.y >= shape.top-dp(8f) && e.y <= shape.bottom+dp(8f) && abs(e.x-shape.centerX()) <= dp(22f)))) return false; dragging=true; compactMode=false; presses=0; onExpandedByTouch?.invoke(); removeCallbacks(compact); expandTarget=1f; hasDragged=false; downY=e.y; downLevel=level; start(); return true }
+            MotionEvent.ACTION_DOWN -> { if (!(shape.contains(e.x,e.y) || (compactMode && e.y >= shape.top-dp(8f) && e.y <= shape.bottom+dp(8f) && abs(e.x-shape.centerX()) <= dp(22f)))) return false; dragging=true; compactMode=false; presses=0; edgePulseTarget=0f; edgeUntil=0L; onExpandedByTouch?.invoke(); removeCallbacks(compact); expandTarget=1f; hasDragged=false; downY=e.y; downLevel=level; start(); return true }
             MotionEvent.ACTION_MOVE -> if(dragging) {
                 if(abs(e.y-downY)>dp(3f))hasDragged=true
                 if(hasDragged){

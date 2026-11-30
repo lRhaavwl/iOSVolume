@@ -33,6 +33,7 @@ import java.util.WeakHashMap
 class ModuleMain : XposedModule() {
     private var process: String? = null
     private val sessions = WeakHashMap<Dialog, VolumeSession>()
+    private val burst = VolumeBurst()
     override fun onModuleLoaded(param: ModuleLoadedParam) { process = param.processName }
     override fun onPackageReady(param: PackageReadyParam) {
         if (!param.isFirstPackage || param.packageName != "com.android.systemui" || process != "com.android.systemui") return
@@ -48,7 +49,14 @@ class ModuleMain : XposedModule() {
             val touch = window.getDeclaredMethod("dispatchTouchEvent", android.view.MotionEvent::class.java)
             hook(start).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
                 val result = chain.proceed()
-                guarded { val dialog = chain.thisObject as Dialog; sessions.remove(dialog)?.close(); VolumeSession(dialog).also { sessions[dialog] = it; it.begin() } }
+                guarded {
+                    val dialog = chain.thisObject as Dialog
+                    val existing = sessions[dialog]
+                    if (existing == null || !existing.isActive()) {
+                        sessions.remove(dialog)?.close()
+                        VolumeSession(dialog, burst).also { sessions[dialog] = it; it.begin() }
+                    }
+                }
                 result
             }
             hook(stop).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
@@ -94,7 +102,24 @@ class ModuleMain : XposedModule() {
     private inline fun guarded(block: () -> Unit) { try { block() } catch (e: Throwable) { Log.e("iOSVolume", "Volume hook", e) } }
 }
 
-private class VolumeSession(private val dialog: Dialog) {
+private class VolumeBurst {
+    var count = 0
+        private set
+    var last = 0L
+        private set
+    fun begin(now: Long): Int {
+        if (count < 3 || now-last > 900L) count = 1
+        last = now
+        return count
+    }
+    fun pulse(now: Long): Int {
+        count = (count+1).coerceIn(1,100)
+        last = now
+        return count
+    }
+    fun reset() { count=0; last=0L }
+}
+private class VolumeSession(private val dialog: Dialog, private val burst: VolumeBurst) {
     companion object {
         private val worker by lazy { Handler(HandlerThread("iOSVolumeCapture").apply { start() }.looper) }
     }
@@ -123,7 +148,6 @@ private class VolumeSession(private val dialog: Dialog) {
     private var lastPressAt = 0L
     private var lastKeyState: Any? = null
     private var lastDirection = 0
-    private var fallbackAt = 0L
     private val fallbackPress = Runnable {
         if (!closed && !closing && SystemClock.uptimeMillis()-lastPressAt >= 85L) keyPulse()
     }
@@ -131,10 +155,10 @@ private class VolumeSession(private val dialog: Dialog) {
         if (closed || closing || !mediaOnly()) return
         val now = SystemClock.uptimeMillis()
         // The controller and Samsung state can report the same physical press.
-        if (now-lastPressAt < 75L) return
+        if (now-lastPressAt < 55L) return
         lastPressAt = now
         main.removeCallbacks(fallbackPress)
-        pressCount++
+        pressCount = burst.pulse(now)
         capsule?.setPressCount(pressCount, lastDirection)
         Log.d("iOSVolume", "Volume key count: $pressCount")
     }
@@ -211,6 +235,7 @@ private class VolumeSession(private val dialog: Dialog) {
     fun begin() {
         startedAt = SystemClock.uptimeMillis()
         lastPressAt = startedAt
+        pressCount = burst.begin(startedAt)
         runCatching {
             dialog.context.contentResolver.registerContentObserver(VolumeSettings.URI, false, settingsObserver)
             observerRegistered = true
@@ -231,6 +256,7 @@ private class VolumeSession(private val dialog: Dialog) {
             if (SystemClock.uptimeMillis() - startedAt < 650L) main.postDelayed(prepare, 16L)
         } catch (e: Throwable) { Log.e("iOSVolume", "Prepare failed", e); close() }
     }
+    fun isActive(): Boolean = !closed && !closing
     fun sync(state: Any? = null) {
         if (closed || closing) return
         if (state != null && state !== lastKeyState &&
@@ -333,7 +359,7 @@ private class VolumeSession(private val dialog: Dialog) {
         val v = CapsuleView(dialog.context, volume(), ::adjust, ::close, ::confirmFrame)
         v.setStyle(settings)
         v.onExpandedByTouch = {
-            pressCount = 0; lastPressAt = SystemClock.uptimeMillis()
+            pressCount = 0; burst.reset(); lastPressAt = SystemClock.uptimeMillis()
             main.removeCallbacks(fallbackPress)
         }
         oldAttrs = WindowManager.LayoutParams().apply { copyFrom(w.attributes) }
@@ -361,7 +387,7 @@ private class VolumeSession(private val dialog: Dialog) {
             setBlurBehindRadius(0)
         }
         main.postDelayed(readinessTimeout, 400L)
-        v.open()
+        v.open(pressCount >= 3)
         v.setPressCount(pressCount)
         main.post(sampleVolume)
     }
