@@ -312,7 +312,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun markSubsequentKey() {
         subsequentKey=true
         pressCount=2
-        if(mixer==null && capsule?.touchInProgress()!=true) capsule?.shrinkToEdge()
+        if(mixer==null && capsule?.touchInProgress()!=true){
+            capsule?.shrinkToEdge()
+            capsule?.pulseAtLimit()
+        }
     }
     private fun keepHudForKey() {
         lastKeyActivity=SystemClock.uptimeMillis()
@@ -407,6 +410,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 settings = applied;settingsLoaded=true
                 if (installed) {
                     capsule?.setStyle(settings)
+                    if(stableSurface && moved)layoutCapsule()
                     mixer?.setMotion(settings.motion)
                     mixer?.setAppSettings(settings)
                     if (moved && mixer==null) reposition()
@@ -458,13 +462,80 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 val target=planned()
                 val ready=kotlin.math.abs(xy[0]-target.left)<=px(8f) &&
                     kotlin.math.abs(root.width-target.width())<=px(8f) &&
-                    kotlin.math.abs(root.height-target.height())<=px(12f)
+                    kotlin.math.abs(root.height-target.height())<=px(12f) && kotlin.math.abs(xy[1]-target.top)<=px(8f)
                 if(!ready)root.postInvalidateOnAnimation()
                 else if(!entranceStarted){
                     entranceStarted=true
                     capsule?.open(settings.thinFirst || subsequentKey)
                 }
                 ready
+            }
+        }
+    }
+    // One fixed surface for both renderers, with the unused transparent area
+    // excluded from touch routing. Fall back to the old bounded window if the
+    // hidden insets interface is absent on a particular Samsung build.
+    private var stableSurface=false
+    private var insetsListener:Any?=null
+    private var insetsRemove:java.lang.reflect.Method?=null
+    private var insetsObserver:ViewTreeObserver?=null
+    private var lastGlassFrame:android.graphics.Bitmap?=null
+    private var lastGlassCrop=Rect()
+    private var lastGlassX=1f
+    private var lastGlassY=1f
+    private fun enableStableSurface(root:FrameLayout):Boolean {
+        return runCatching {
+            val observer=root.viewTreeObserver
+            val iface=Class.forName("android.view.ViewTreeObserver\$OnComputeInternalInsetsListener")
+            val info=Class.forName("android.view.ViewTreeObserver\$InternalInsetsInfo")
+            val region=info.getDeclaredField("touchableRegion").apply{isAccessible=true}
+            val set=info.getDeclaredMethod("setTouchableInsets",Int::class.javaPrimitiveType).apply{isAccessible=true}
+            val add=ViewTreeObserver::class.java.getDeclaredMethod("addOnComputeInternalInsetsListener",iface).apply{isAccessible=true}
+            val remove=ViewTreeObserver::class.java.getDeclaredMethod("removeOnComputeInternalInsetsListener",iface).apply{isAccessible=true}
+            val listener=java.lang.reflect.Proxy.newProxyInstance(iface.classLoader ?: root.javaClass.classLoader,arrayOf(iface)){ proxy,method,args ->
+                when(method.name){
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "equals" -> proxy===args?.getOrNull(0)
+                    "toString" -> "iOSVolume touch region"
+                    "onComputeInternalInsets" -> {
+                        if(!closed && installed && stableSurface){
+                            try {
+                                val data=requireNotNull(args?.getOrNull(0))
+                                set.invoke(data,3)
+                                val touch=region.get(data) as android.graphics.Region
+                                if(mixer!=null)touch.set(0,0,root.width,root.height)
+                                else {
+                                    val v=capsule
+                                    if(v!=null)touch.set(v.left,v.top,v.right,v.bottom) else touch.setEmpty()
+                                }
+                            }catch(e:Throwable){
+                                Log.w("iOSVolume","Touchable region failed; closing custom surface",e)
+                                main.post{if(!closed)dialog.dismiss()}
+                            }
+                        }
+                        null
+                    }
+                    else -> null
+                }
+            }
+            add.invoke(observer,listener)
+            insetsObserver=observer;insetsRemove=remove;insetsListener=listener
+            true
+        }.onFailure{Log.w("iOSVolume","Stable surface unavailable, using bounded panel",it)}.getOrDefault(false)
+    }
+    private fun detachTouchRegion(){
+        val listener=insetsListener
+        if(listener!=null)runCatching{insetsRemove?.invoke(insetsObserver,listener)}
+        insetsListener=null;insetsRemove=null;insetsObserver=null;stableSurface=false
+    }
+    private fun layoutCapsule(){
+        val v=capsule ?: return
+        val slot=planned(true);val outer=planned()
+        val left=slot.left-outer.left;val top=slot.top-outer.top
+        val lp=v.layoutParams as? FrameLayout.LayoutParams
+        if(lp==null || lp.width!=slot.width() || lp.height!=slot.height() || lp.leftMargin!=left || lp.topMargin!=top){
+            v.layoutParams=FrameLayout.LayoutParams(slot.width(),slot.height(),Gravity.TOP or Gravity.LEFT).apply{
+                leftMargin=left;topMargin=top
             }
         }
     }
@@ -529,11 +600,19 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             source.offset((oldXY[0]-target.left).toFloat(),(oldXY[1]-target.top).toFloat())
             view.setOrigin(source,old.displayedLevel())
             view.setAudioGlyph(routeIcon)
+            lastGlassFrame?.let{view.setBackdrop(it,lastGlassCrop,lastGlassX,lastGlassY)}
             mixerOriginalFlags=window?.attributes?.flags
             touchMixerTimeout()
             main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss); ownDismissAfterMixer=false
             root.addView(view,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT,Gravity.TOP or Gravity.LEFT))
             old.cancelGesture(); old.visibility=View.INVISIBLE
+            if(stableSurface){
+                // No WindowManager resize: the two renderers share screen coordinates.
+                root.requestLayout();root.postInvalidateOnAnimation()
+                resetCapture()
+                view.postOnAnimation{if(!closed && mixer===view && !mixerClosing)view.open()}
+                return
+            }
             val startAt=SystemClock.uptimeMillis()
             val gate=object:ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw():Boolean {
@@ -588,6 +667,19 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val old=capsule ?: return
         val root=decor ?: return
         if(restoringCapsule || closed)return
+        if(stableSurface){
+            serial++;pending=false;main.removeCallbacks(tick);main.removeCallbacks(mixerTimeout)
+            if(compact){old.open(true);old.setVolume(volume())}else old.resumeFromMixer(volume())
+            lastGlassFrame?.let{old.setBackdrop(it,lastGlassCrop,lastGlassX,lastGlassY)}
+            old.visibility=View.VISIBLE
+            view.dispose();root.removeView(view)
+            mixer=null;mixerClosing=false;ignoreOpeningTouch=false;mixerDeadline=0L;mixerOriginalFlags=null
+            mixerGraceUntil=SystemClock.uptimeMillis()+2000L
+            root.requestLayout();root.postInvalidateOnAnimation()
+            resetCapture()
+            if(scheduleDismiss){ownDismissAfterMixer=true;refreshPostMixerDismiss()}
+            return
+        }
         restoringCapsule=true;mixerClosing=true;ignoreOpeningTouch=false
         mixerDeadline=SystemClock.uptimeMillis()+2000L
         main.removeCallbacks(mixerTimeout)
@@ -764,7 +856,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val maxY = (bounds.height()-px(230f)-px(24f)).coerceAtLeast(minY)
         val top = bounds.top + (minY+(maxY-minY)*settings.height).toInt()
         val left = if (settings.right) bounds.right-px(100f) else bounds.left
-        if(mixer==null || restoringCapsule || forceCapsule) return Rect(left, top, left+px(100f), top+px(230f))
+        if(forceCapsule || (!stableSurface && (mixer==null || restoringCapsule))) return Rect(left, top, left+px(100f), top+px(230f))
         val mw=(bounds.width()*.76f).toInt().coerceAtLeast(px(245f)).coerceAtMost(bounds.width())
         val mh=(bounds.height()*.38f).toInt().coerceIn(px(280f).coerceAtMost(bounds.height()),px(350f).coerceAtMost(bounds.height()))
         val mx=if(settings.right) bounds.right-mw else bounds.left
@@ -797,7 +889,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 val target=planned()
                 if(root.width<target.width()-px(8f) || root.height<target.height()-px(8f)) { main.postDelayed(tick,24L); return }
                 Rect(loc[0],loc[1],loc[0]+root.width,loc[1]+root.height)
-            } else Rect(loc[0], loc[1] + px(8f), loc[0] + px(94f), loc[1] + px(225f))
+            } else {
+                val slot=planned(true)
+                Rect(slot.left,slot.top+px(8f),slot.left+px(94f),slot.top+px(225f))
+            }
             val margin=px(if(mixer!=null) 56f else 16f)
             r.inset(-margin, -margin); if (!r.intersect(bounds)) { close(); return }
             val display = root.display?.displayId ?: 0
@@ -846,6 +941,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             if(kotlin.math.abs(actual[0]-captureX)>px(8f) || kotlin.math.abs(actual[1]-captureY)>px(8f)) { main.postDelayed(tick,48L);return@post }
                             val source = if (cropped) r else bounds
                             val sx=bitmap.width.toFloat()/source.width(); val sy=bitmap.height.toFloat()/source.height()
+                            lastGlassFrame=bitmap;lastGlassCrop=Rect(source);lastGlassX=sx;lastGlassY=sy
                             val mv=mixer
                             if(mv!=null) mv.setBackdrop(bitmap,source,sx,sy)
                             else capsule?.setBackdrop(bitmap,source,sx,sy)
@@ -904,6 +1000,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         root.setPadding(0,0,0,0)
         root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
         capsule = v
+        stableSurface=enableStableSurface(root)
+        if(stableSurface)layoutCapsule()
         root.viewTreeObserver.addOnPreDrawListener(initialPosition)
         // Hide stock content before the first custom frame, not after its animation begins.
         // All original properties are saved above for the bounded readiness fallback.
@@ -916,7 +1014,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             gravity = Gravity.TOP or Gravity.LEFT
             val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
             val target = planned()
-            x = target.left-bounds.left; y = target.top-bounds.top; width = px(100f); height = px(230f)
+            x = target.left-bounds.left; y = target.top-bounds.top; width = target.width(); height = target.height()
             dimAmount = 0f
             flags = flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
             setBlurBehindRadius(0)
@@ -945,7 +1043,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val screen = IntArray(2); root.getLocationOnScreen(screen)
         // Samsung's native entrance translation can be large. Validate the
         // actual drawn view and window size, not its transient screen coordinates.
-        if (window?.attributes?.width != px(100f) || window?.attributes?.height != px(230f) || kotlin.math.abs(screen[0]-planned().left)>px(8f)) return
+        val target=planned()
+        if (window?.attributes?.width != target.width() || window?.attributes?.height != target.height() || kotlin.math.abs(screen[0]-target.left)>px(8f) || kotlin.math.abs(screen[1]-target.top)>px(8f)) return
         try {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             window?.setBackgroundBlurRadius(0)
@@ -979,7 +1078,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         a.x=target.left-bounds.left;a.y=target.top-bounds.top
         a.width=target.width();a.height=target.height()
         a.flags=a.flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
-        if(mixer!=null && !restoringCapsule)a.flags=a.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        if(stableSurface || (mixer!=null && !restoringCapsule))a.flags=a.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         a.dimAmount=0f;a.setBlurBehindRadius(0);a.windowAnimations=0
         if(requestedRefresh>0f){a.preferredDisplayModeId=0;a.preferredRefreshRate=requestedRefresh}
     }
@@ -998,12 +1097,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val clear=WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
         val mixerFlags=WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         if(a.gravity != (Gravity.TOP or Gravity.LEFT) || a.x!=target.left-bounds.left || a.y!=target.top-bounds.top ||
-            a.width!=target.width() || a.height!=target.height() || a.flags and clear != 0 || (mixer!=null && !restoringCapsule && (a.flags and mixerFlags)!=mixerFlags) || a.windowAnimations!=0 || a.dimAmount!=0f || a.blurBehindRadius!=0 || (requestedRefresh>0f && (a.preferredDisplayModeId!=0 || a.preferredRefreshRate!=requestedRefresh))) {
+            a.width!=target.width() || a.height!=target.height() || a.flags and clear != 0 || ((stableSurface || (mixer!=null && !restoringCapsule)) && (a.flags and mixerFlags)!=mixerFlags) || a.windowAnimations!=0 || a.dimAmount!=0f || a.blurBehindRadius!=0 || (requestedRefresh>0f && (a.preferredDisplayModeId!=0 || a.preferredRefreshRate!=requestedRefresh))) {
             w.attributes=WindowManager.LayoutParams().apply {
                 copyFrom(a); gravity=Gravity.TOP or Gravity.LEFT
                 x=target.left-bounds.left; y=target.top-bounds.top
                 width=target.width(); height=target.height()
-                flags=flags and clear.inv(); if(mixer!=null && !restoringCapsule) flags=flags or mixerFlags; dimAmount=0f; setBlurBehindRadius(0); windowAnimations=0
+                flags=flags and clear.inv(); if(stableSurface || (mixer!=null && !restoringCapsule)) flags=flags or mixerFlags; dimAmount=0f; setBlurBehindRadius(0); windowAnimations=0
                 if(requestedRefresh>0f){preferredDisplayModeId=0;preferredRefreshRate=requestedRefresh}
             }
         }
@@ -1043,7 +1142,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     true
                 }
             } else {
-                val handled=v.handle(event)
+                if(event.actionMasked==android.view.MotionEvent.ACTION_OUTSIDE){animateClose();return true}
+                val local=android.view.MotionEvent.obtain(event)
+                local.offsetLocation(-v.left.toFloat(),-v.top.toFloat())
+                val handled=try{v.handle(local)}finally{local.recycle()}
                 if(handled && mixer==null && !closed && !closing) {
                     ownDismissAfterMixer=true
                     refreshPostMixerDismiss()
@@ -1086,6 +1188,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         runCatching { decor?.viewTreeObserver?.removeOnPreDrawListener(hideStock) }
         restoreGate?.let{gate->runCatching{decor?.viewTreeObserver?.removeOnPreDrawListener(gate)}}
         restoreGate=null;restoringCapsule=false
+        detachTouchRegion();lastGlassFrame=null
         capsule?.dispose(); capsule?.let { decor?.removeView(it) }; capsule = null
         originals.forEach { (v, state) -> v.alpha = state.alpha; v.visibility = state.visibility }; originals.clear()
         if (installed) {

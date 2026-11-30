@@ -384,7 +384,8 @@ internal class GlassMixerView(
             backdrop?.setLocalMatrix(matrix)
             shaderDirty=true
         }
-        glass(c,drawBox,corner,0,Color.argb(175,25,26,33),255)
+        val a=progress.coerceIn(0f,1f)
+        if(a>.001f)glass(c,drawBox,corner,0,Color.argb(175,25,26,33),(a*255).toInt())
         shaderDirty=false
     }
     override fun dispatchDraw(c:Canvas) {
@@ -438,7 +439,7 @@ internal class GlassMixerView(
                 path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
                 if(f<.999f){
                     val empty=c.save();c.clipOutPath(fillPath)
-                    glass(c,r,rad,i+1,Color.argb(75,30,31,37),if(i==0)(alpha*a).toInt() else alpha)
+                    glass(c,r,rad,i+1,Color.argb(75,30,31,37),if(i==0)(alpha*(1f-.35f*a)).toInt() else alpha)
                     c.restoreToCount(empty)
                 }
                 p.color=Color.argb(alpha,250,250,248)

@@ -58,6 +58,13 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun isCompact():Boolean=compactMode
     fun touchInProgress():Boolean=dragging || longFired
     fun displayedLevel():Float=level.coerceIn(0f,1f)
+    fun pulseAtLimit(){
+        if(!compactMode || dragging || showTarget==0f)return
+        if(target>=.995f || target<=.005f){
+            stretchTarget=if(target>=.995f)1f else -1f
+            stretchUntil=SystemClock.uptimeMillis()+180L;start()
+        }
+    }
     fun shrinkToEdge() {
         if(showTarget==0f || compactMode)return
         compactMode=true;presses=2;expandTarget=0f
@@ -252,19 +259,19 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val expansion = t.coerceIn(0f,1f)
         // Reference motion: the narrow edge rail lengthens as the level rises.
         // At full size retain the existing capsule dimensions and icon alignment.
-        val thinWidth=6.2f+.9f*abs(elastic)
+        val thinWidth=8.0f-3.5f*abs(elastic).coerceIn(0f,1f)
         val w=dp(lerp(thinWidth,58f,expansion)-1.4f*abs(elastic)*expansion)
-        val baseH=dp(lerp(124f+25f*progress,166f+7f*progress,expansion))
-        val strength=lerp(.48f,1f,expansion)
+        val baseH=dp(lerp(136f,166f+7f*progress,expansion))
+        val strength=lerp(1.35f,1f,expansion)
         val up=max(elastic,0f)*dp(17f)*strength
         val down=max(-elastic,0f)*dp(17f)*strength
-        val anchor=dp(198f-10f*progress*(1f-expansion))
+        val anchor=dp(198f)
         val bottom=anchor+down
         val top=anchor-baseH-up
         val squeeze=holdSqueeze.coerceIn(0f,1f)
         val actualW=w*lerp(.84f,1f,vis)*(1f-.09f*squeeze)
         // The entire shape travels from just outside its own edge. No cross-screen slide.
-        val restCenter=dp(lerp(6.8f,43f,expansion))
+        val restCenter=dp(lerp(7.5f,43f,expansion))
         val fromEdge=lerp(-actualW*.52f,restCenter,vis)
         val centerX=if(rightSide)width-fromEdge else fromEdge
         val cy=(top+bottom)*.5f
@@ -287,7 +294,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             thinFill.reset()
             if(progress>0f){
                 fillBounds.set(shape.left,fillTop,shape.right,shape.bottom)
-                val cap=min(actualW*.5f,fillBounds.height()*.5f)*(1f-expansion/.22f)
+                val cap=min(actualW*.5f,fillBounds.height()*.5f)*.60f*(1f-expansion/.22f)
                 thinFill.addRoundRect(fillBounds,cap,cap,Path.Direction.CW)
             }
             thinFill
@@ -296,7 +303,10 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         // Do not run the costly refraction shader under the opaque white fill.
         c.clipOutPath(fillPath)
         p.style=Paint.Style.FILL
-        if (shader != null) {
+        if(expansion<.20f){
+            // iOS thin rail uses a soft tinted track, not a miniature shiny lens.
+            p.shader=null;p.color=Color.argb((vis*65).toInt(),230,224,230)
+        } else if (shader != null) {
             val oldX = loc[0]; val oldY = loc[1]
             getLocationOnScreen(loc)
             if (oldX != loc[0] || oldY != loc[1]) backdropDirty = true
@@ -324,7 +334,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         c.restoreToCount(saved)
         p.style=Paint.Style.STROKE; p.strokeWidth=dp(lerp(.48f,.7f,expansion))
         p.color=Color.WHITE; p.shader=rimShader; p.alpha=(vis*255).toInt()
-        c.drawRoundRect(shape,radius,radius,p); p.shader=null; p.style=Paint.Style.FILL
+        p.alpha=(vis*255*((expansion-.18f)/.82f).coerceIn(0f,1f)).toInt()
+        if(expansion>.18f)c.drawRoundRect(shape,radius,radius,p); p.shader=null; p.style=Paint.Style.FILL
         lastShape.set(shape)
         if (expansion>.35f && vis>.01f) {
             val iconReveal=((expansion-.35f)/.65f).coerceIn(0f,1f)
