@@ -107,12 +107,29 @@ internal class GlassMixerView(
     private val path=Path()
     private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val text=Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL) }
-    private val shaders=Array(streams.size+1){LiquidGlassShader.create()}
-    private val radii=FloatArray(4)
-    private val style=LiquidGlassStyle(refraction=.92f,reflection=.38f,rim=.44f,shadow=1.12f)
     private val loc=IntArray(2)
     private val matrix=Matrix()
     private var backdrop:BitmapShader?=null
+    private val blurShader: RuntimeShader? = runCatching {
+        RuntimeShader("""
+            uniform shader image;
+            uniform float radius;
+            half4 main(float2 p) {
+                float2 a=float2(radius,0.0);
+                float2 b=float2(0.0,radius);
+                float2 c=float2(radius*0.7071,radius*0.7071);
+                float2 e=float2(radius*0.7071,-radius*0.7071);
+                half4 col=image.eval(p)*half(0.16);
+                col+=(image.eval(p+a*0.48)+image.eval(p-a*0.48)+image.eval(p+b*0.48)+image.eval(p-b*0.48))*half(0.12);
+                col+=(image.eval(p+c)+image.eval(p-c)+image.eval(p+e)+image.eval(p-e))*half(0.06);
+                col+=(image.eval(p+a*1.38)+image.eval(p-a*1.38)+image.eval(p+b*1.38)+image.eval(p-b*1.38))*half(0.03);
+                return col;
+            }
+        """.trimIndent()).apply { setFloatUniform("radius",dp(18f)) }
+    }.getOrNull()
+    private var transformScale=1f
+    private var transformPivotX=0f
+    private var transformPivotY=0f
     private var crop=Rect()
     private var sx=1f
     private var sy=1f
@@ -160,13 +177,13 @@ internal class GlassMixerView(
         crop=Rect(rect); sx=x; sy=y; shaderDirty=true
         postInvalidateOnAnimation()
     }
-    fun open() { animateTo(1f,380L,true,null) }
-    fun closeAnimated(done:()->Unit) { active=-1; animateTo(0f,240L,false,done) }
+    fun open() { animateTo(1f,480L,true,null) }
+    fun closeAnimated(done:()->Unit) { active=-1; animateTo(0f,300L,false,done) }
     private fun animateTo(to:Float,ms:Long,opening:Boolean,done:(()->Unit)?) {
         animator?.removeAllListeners(); animator?.cancel()
         animator=ValueAnimator.ofFloat(progress,to).apply {
             duration=ms
-            interpolator=if(opening) OvershootInterpolator(.65f) else DecelerateInterpolator()
+            interpolator=if(opening) OvershootInterpolator(.82f) else android.view.animation.PathInterpolator(.25f,.0f,.65f,1f)
             addUpdateListener { progress=it.animatedValue as Float; postInvalidateOnAnimation() }
             if(done!=null) addListener(object:android.animation.AnimatorListenerAdapter(){
                 override fun onAnimationEnd(animation:android.animation.Animator) { if(!disposed) done() }
@@ -206,30 +223,35 @@ internal class GlassMixerView(
         }
     }
     private fun glass(c:Canvas,r:RectF,rad:Float,index:Int,tint:Int,opacity:Int) {
-        val shader=backdrop
-        p.style=Paint.Style.FILL
-        if(shader!=null && !failed && c.isHardwareAccelerated) {
-            try {
-                if(shaderDirty || lastBounds[index]!=r) {
-                    radii.fill(rad)
-                    LiquidGlassShader.update(shaders[index],r.left,r.top,r.width(),r.height(),radii,tint,style,d)
-                    shaders[index].setInputShader("image",shader)
-                    lastBounds[index].set(r)
-                }
-                p.color=Color.WHITE; p.shader=shaders[index]; p.alpha=opacity
-                c.drawRoundRect(r,rad,rad,p); p.shader=null
-            } catch(e:Throwable) { failed=true; p.shader=null; android.util.Log.e("iOSVolume","Mixer glass fallback",e) }
-        }
-        if(shader==null || failed || !c.isHardwareAccelerated) {
-            p.shader=null; p.color=Color.argb((opacity*.88f).toInt(),32,33,39)
+        p.style=Paint.Style.FILL;p.shader=null
+        if(index==0) {
+            val source=backdrop
+            val blur=blurShader
+            var sampled=false
+            if(source!=null && blur!=null && c.isHardwareAccelerated) {
+                try {
+                    blur.setInputShader("image",source)
+                    p.color=Color.WHITE;p.shader=blur;p.alpha=opacity
+                    c.drawRoundRect(r,rad,rad,p);sampled=true
+                } catch(e:Throwable) { android.util.Log.w("iOSVolume","Live blur unavailable",e) }
+                finally { p.shader=null }
+            }
+            p.color=if(sampled) Color.argb((opacity*.25f).toInt(),24,27,35)
+                else Color.argb((opacity*.48f).toInt(),65,68,76)
+            c.drawRoundRect(r,rad,rad,p)
+            p.color=Color.argb((opacity*.09f).toInt(),255,255,255)
+            c.drawRoundRect(r,rad,rad,p)
+        } else {
+            p.color=Color.argb((opacity*.20f).toInt(),255,255,255)
+            c.drawRoundRect(r,rad,rad,p)
+            p.color=Color.argb((opacity*.12f).toInt(),20,23,31)
             c.drawRoundRect(r,rad,rad,p)
         }
-        // Neutral smoke layer: keeps real refraction visible without duplicated text.
-        p.color=Color.argb((opacity*(if(index==0) .72f else .30f)).toInt(),15,16,21)
-        c.drawRoundRect(r,rad,rad,p)
-        p.style=Paint.Style.STROKE; p.strokeWidth=dp(if(index==0) .8f else .55f)
-        p.color=Color.WHITE; p.shader=LinearGradient(r.left,r.top,r.right,r.bottom,borderColors,borderStops,Shader.TileMode.CLAMP); p.alpha=opacity
-        c.drawRoundRect(r,rad,rad,p); p.shader=null; p.style=Paint.Style.FILL
+        p.style=Paint.Style.STROKE;p.strokeWidth=dp(if(index==0) .85f else .6f)
+        p.color=Color.WHITE
+        p.shader=LinearGradient(r.left,r.top,r.right,r.bottom,intArrayOf(0x99ffffff.toInt(),0x33777780,0x22555560,0x77ffffff),borderStops,Shader.TileMode.CLAMP)
+        p.alpha=opacity
+        c.drawRoundRect(r,rad,rad,p);p.shader=null;p.style=Paint.Style.FILL
     }
     override fun onDraw(c:Canvas) {
         super.onDraw(c)
@@ -243,7 +265,20 @@ internal class GlassMixerView(
             matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
             backdrop?.setLocalMatrix(matrix)
         }
-        animationOffset=(if(right) 1f else -1f)*(1f-progress.coerceIn(0f,1.035f))*width*.96f
+        val motion=progress.coerceIn(0f,1.055f)
+        animationOffset=(if(right) 1f else -1f)*(1f-motion)*dp(24f)
+        transformScale=(.56f+.44f*motion).coerceIn(.56f,1.025f)
+        transformPivotX=if(right) box.right else box.left
+        transformPivotY=box.centerY()
+        val transform=c.save()
+        c.scale(transformScale,transformScale,transformPivotX,transformPivotY)
+        if(backdrop!=null) {
+            matrix.reset()
+            matrix.setScale(1f/sx,1f/sy)
+            matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
+            matrix.postScale(1f/transformScale,1f/transformScale,transformPivotX,transformPivotY)
+            backdrop?.setLocalMatrix(matrix)
+        }
         drawBox.set(box); drawBox.offset(animationOffset,0f)
         glass(c,drawBox,dp(29f),0,Color.argb(175,25,26,33),(a*255).toInt())
         val outer=c.save()
@@ -251,11 +286,12 @@ internal class GlassMixerView(
         c.clipPath(path)
         for(i in rows.indices) {
             val order=if(right && i<4) 3-i else i
-            val appear=((a-order*.045f)/(.82f-order*.04f)).coerceIn(0f,1f)
+            val appear=((a-order*.075f)/(.84f-order*.075f)).coerceIn(0f,1f)
             if(appear<.01f)continue
-            val offset=animationOffset+(if(right) 1f else -1f)*dp(14f)*(1f-appear)
-            drawRow.set(rows[i]);drawRow.offset(offset,0f)
-            drawTrack.set(tracks[i]);drawTrack.offset(offset,0f)
+            val offset=animationOffset+(if(right) 1f else -1f)*dp(18f)*(1f-appear)
+            val rise=dp(11f)*(1f-appear)
+            drawRow.set(rows[i]);drawRow.offset(offset,rise)
+            drawTrack.set(tracks[i]);drawTrack.offset(offset,rise)
             val r=drawRow;val tr=drawTrack
             val f=drawn[i].coerceIn(0f,1f)
             val alpha=(appear*255).toInt()
@@ -317,6 +353,7 @@ internal class GlassMixerView(
             c.drawText(modeNames[i],x,modeRow.bottom-dp(4f),text)
         }
         c.restoreToCount(outer)
+        c.restoreToCount(transform)
         shaderDirty=false
     }
     private fun drawIcon(c:Canvas,i:Int,x:Float,y:Float,color:Int,scale:Float=1f) {
@@ -375,18 +412,19 @@ internal class GlassMixerView(
     fun handle(e:MotionEvent) {
         activity()
         if(progress<.94f) return
-        val x=e.x-animationOffset
+        val x=(e.x-transformPivotX)/transformScale+transformPivotX-animationOffset
+        val y=(e.y-transformPivotY)/transformScale+transformPivotY
         when(e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if(!box.contains(x,e.y)){close();return}
+                if(!box.contains(x,y)){close();return}
                 lastWritten=-1
-                modePress=modeCells.indexOfFirst{it.contains(x,e.y)}
-                modeDownX=x;modeDownY=e.y;modeDragging=false
-                active=if(modePress>=0) -1 else rows.indexOfFirst{it.contains(x,e.y)}
-                if(active>=0)adjust(x,e.y)
+                modePress=modeCells.indexOfFirst{it.contains(x,y)}
+                modeDownX=x;modeDownY=y;modeDragging=false
+                active=if(modePress>=0) -1 else rows.indexOfFirst{it.contains(x,y)}
+                if(active>=0)adjust(x,y)
             }
             MotionEvent.ACTION_MOVE -> {
-                if(active>=0)adjust(x,e.y)
+                if(active>=0)adjust(x,y)
                 else if(modePress>=0) {
                     if(abs(x-modeDownX)>dp(5f))modeDragging=true
                     if(modeDragging)moveSelection(((x-modeRow.left)/modeCells[0].width()).toInt().coerceIn(0,2))
@@ -394,7 +432,7 @@ internal class GlassMixerView(
             }
             MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {
                 val selected=if(modePress>=0 && e.actionMasked==MotionEvent.ACTION_UP &&
-                    e.y>=modeRow.top-dp(16f) && e.y<=modeRow.bottom+dp(16f))
+                    y>=modeRow.top-dp(16f) && y<=modeRow.bottom+dp(16f))
                     ((x-modeRow.left)/modeCells[0].width()).toInt().coerceIn(0,2) else -1
                 active=-1;modePress=-1;modeDragging=false;lastWritten=-1
                 if(selected>=0) selectMode(selected)

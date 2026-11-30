@@ -496,7 +496,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         // One capture at a time, paced by elapsed time instead of waiting 100 ms
         // after every callback. Spring geometry is always display-vsync driven.
         val now = SystemClock.uptimeMillis()
-        val interval = if(mixer!=null) 80L else if (capsule?.isAdjusting() == true) 33L else 24L
+        val interval = if(mixer!=null) 48L else if (capsule?.isAdjusting() == true) 48L else 33L
         val wait = interval-(now-lastCaptureStart)
         if (wait>0L) { main.postDelayed(tick,wait); return }
         lastCaptureStart=now
@@ -515,7 +515,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 if(root.width<target.width()-px(8f) || root.height<target.height()-px(8f)) { main.postDelayed(tick,24L); return }
                 Rect(loc[0],loc[1],loc[0]+root.width,loc[1]+root.height)
             } else Rect(loc[0], loc[1] + px(8f), loc[0] + px(94f), loc[1] + px(225f))
-            r.inset(-px(16f), -px(16f)); if (!r.intersect(bounds)) { close(); return }
+            val margin=px(if(mixer!=null) 32f else 16f)
+            r.inset(-margin, -margin); if (!r.intersect(bounds)) { close(); return }
             val display = root.display?.displayId ?: 0
             pending = true; val id = ++serial; val scale = if(mixer!=null) .35f else .45f
             main.postDelayed({ if (!closed && pending && id == serial) { pending = false; serial++; retry() } }, 350L)
@@ -543,7 +544,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             else capsule?.setBackdrop(bitmap,source,sx,sy)
                             hasBackdrop = true
                             misses = 0
-                            val period = if(mixer!=null) 80L else if (capsule?.isAdjusting() == true) 33L else 24L
+                            val period = if(mixer!=null) 48L else if (capsule?.isAdjusting() == true) 48L else 33L
                             main.postDelayed(tick,(period-(SystemClock.uptimeMillis()-lastCaptureStart)).coerceAtLeast(1L))
                         } catch (e: Throwable) { Log.e("iOSVolume", "Rendering setup failed", e); close() }
                     }
@@ -637,8 +638,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             // Never sample the native panel during the initial handoff.
             main.postDelayed(tick, 48L)
             Log.i("iOSVolume", "Visible capsule confirmed; starting glass capture")
-            // Single press opens the new full glass mixer; a deliberate double tap stays at the edge.
-            if(pressCount<2 && mixerAllowed()) openMixer(false)
+            // Single press opens the normal capsule; double tap enters edge mode.
+            // Mixer opens only on an explicit hold on the capsule.
         } catch (e: Throwable) { Log.e("iOSVolume", "Handoff failed", e); close() }
     }
     private fun pinWindow() {
