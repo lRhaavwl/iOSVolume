@@ -308,7 +308,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             }
         }
         val opacity=(vis*255).toInt()
-        if(materialTheme!=2 || expansion<.20f || !liquidMaterial.draw(c,p,shape,radius,rawShader ?: shader,opacity))
+        if(materialTheme!=2 || expansion<.20f || !liquidMaterial.draw(c,p,shape,radius,rawShader ?: shader,opacity,0x2028282a,volumeOptics=true))
             GlassMaterial.surface(c,p,shape,radius,shader,materialTheme,opacity,expansion)
         c.restoreToCount(glassClip)
         p.color=Color.argb((vis*255).toInt(),250,250,248)

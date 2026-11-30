@@ -43,13 +43,14 @@ internal class LiquidMaterial(private val density:Float){
     private val lens=runCatching{LiquidGlassShader.create()}.getOrNull()
     private val radii=FloatArray(4)
     private val style=LiquidGlassStyle(refraction=1.10f,reflection=.35f,rim=.35f,shadow=1.15f)
+    private val volumeStyle=LiquidGlassStyle(refraction=1.65f,reflection=.72f,rim=.58f,shadow=1.10f)
     private var failed=false
-    fun draw(c:Canvas,p:Paint,r:RectF,rad:Float,source:Shader?,opacity:Int,tint:Int=0x3028282a):Boolean{
+    fun draw(c:Canvas,p:Paint,r:RectF,rad:Float,source:Shader?,opacity:Int,tint:Int=0x3028282a,volumeOptics:Boolean=false):Boolean{
         val shader=lens ?: return false
         if(failed || source==null || !c.isHardwareAccelerated || r.width()<1f || r.height()<1f)return false
         return try{
             radii.fill(rad)
-            LiquidGlassShader.update(shader,r.left,r.top,r.width(),r.height(),radii,tint,style,density)
+            LiquidGlassShader.update(shader,r.left,r.top,r.width(),r.height(),radii,tint,if(volumeOptics)volumeStyle else style,density,optical=if(volumeOptics)1f else 0f)
             shader.setInputShader("image",source)
             p.style=Paint.Style.FILL;p.color=Color.WHITE;p.shader=shader;p.alpha=opacity.coerceIn(0,255)
             c.drawRoundRect(r,rad,rad,p);true

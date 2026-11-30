@@ -53,6 +53,7 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
     private val next=RectF()
     private var motion=1
     private var materialTheme=0
+    var drawOpticalTrack:((Canvas,Paint,RectF,Float,Int,Int)->Boolean)?=null
     private var lastFrame=0L
     private var running=false
     private var lastLoad=0L
@@ -202,7 +203,8 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
             rect.inset(dp(1.4f)*abs(elastic),0f)
             val rad=rect.width()/2
             val save=c.save();clip.reset();clip.addRoundRect(rect,rad,rad,Path.Direction.CW);c.clipPath(clip)
-            GlassMaterial.track(c,p,rect,rad,materialTheme,rowAlpha,host.resources.displayMetrics.density)
+            if(drawOpticalTrack?.invoke(c,p,rect,rad,rowAlpha,i)!=true)
+                GlassMaterial.track(c,p,rect,rad,materialTheme,rowAlpha,host.resources.displayMetrics.density)
             val fill=row.liquid.make(rect,row.level,motion)
             p.color=Color.argb(rowAlpha,250,250,248);c.drawPath(fill,p);row.liquid.particles(c,rect,row.level,motion,appear)
             val size=min(dp(30f),rect.width()*.58f);val cy=rect.bottom-rect.width()*.48f

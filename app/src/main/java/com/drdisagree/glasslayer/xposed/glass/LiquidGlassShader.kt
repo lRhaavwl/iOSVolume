@@ -17,6 +17,7 @@ object LiquidGlassShader {
         uniform float2 size;
         uniform float4 radii;
         uniform float refraction;
+        uniform float optical;
         uniform float edge;
         uniform float dispersion;
         uniform float rim;
@@ -70,8 +71,21 @@ object LiquidGlassShader {
                 normal = normal / max(length(normal), 0.0001);
             }
 
+            // Exact symmetric rounded-rectangle SDF for the stronger volume lens.
+            // Unlike the legacy smooth corner approximation, the edge distance
+            // remains stable as the capsule morphs into a wide panel.
+            if (optical > 0.5 && join < 0.5) {
+                float rr = min(radii.x, min(size.x, size.y) * 0.5);
+                float2 b = abs(p) - (size * 0.5 - float2(rr));
+                float2 outside = max(b, float2(0.0));
+                float len = length(outside);
+                d = len + min(max(b.x, b.y), 0.0) - rr;
+                float2 s = sign(p);
+                if (len > 0.001) normal = outside / len * s;
+                else normal = b.x > b.y ? float2(s.x, 0.0) : float2(0.0, s.y);
+            }
             float band = clamp(1.0 + d / max(edge, 1.0), 0.0, 1.0);
-            float bend = band * band * band;
+            float bend = mix(band * band * band, band * band * (3.0 - 2.0 * band), optical);
             float2 offset = -normal * refraction * bend;
             float rimBand = smoothstep(-rimWidth, 0.0, d);
             float light = clamp(dot(normal, lightDir), 0.0, 1.0);
@@ -85,15 +99,24 @@ object LiquidGlassShader {
 
             half4 color;
             // Broad lens magnification through the center and the original refractive rim.
-            float2 lens = coord - float2(p.x * 0.16, p.y * 0.035) + offset;
+            float2 lens = coord - p * mix(float2(0.16, 0.035), float2(0.28, 0.15), optical) + offset;
             half4 center = image.eval(lens);
             float blur = clamp(size.x * 0.018, 1.0, 4.0);
             // Two samples instead of up to five. Retain the refractive lens,
             // with a subtle softened sample and restrained chromatic tint.
             half4 softened = image.eval(lens + float2(blur, -blur));
-            color = mix(center, softened, half(0.25));
-            color.r = mix(color.r, softened.r, half(dispersion * band));
-            color.b = mix(color.b, softened.b, half(dispersion * band));
+            color = mix(center, softened, half(mix(0.25, 0.10, optical)));
+            if (optical > 0.5) {
+                // A small opposing RGB offset at the curved rim, not a rainbow overlay.
+                float2 split = normal * min(refraction * 0.085, 3.5) * bend;
+                half4 redSample = image.eval(lens - split);
+                half4 blueSample = image.eval(lens + split);
+                color.r = mix(color.r, redSample.r, half(bend * 0.48));
+                color.b = mix(color.b, blueSample.b, half(bend * 0.48));
+            } else {
+                color.r = mix(color.r, softened.r, half(dispersion * band));
+                color.b = mix(color.b, softened.b, half(dispersion * band));
+            }
             half luma = dot(color.rgb, half3(0.2126, 0.7152, 0.0722));
             color.rgb = clamp(mix(half3(luma), color.rgb, half(saturation)), 0.0, 1.0);
             color.rgb = mix(color.rgb, half3(dim.rgb), half(dim.a));
@@ -139,10 +162,13 @@ object LiquidGlassShader {
         style: LiquidGlassStyle,
         resolution: Float = 1f,
         lightX: Float = GlassLight.defaultX,
-        lightY: Float = GlassLight.defaultY
+        lightY: Float = GlassLight.defaultY,
+        optical: Float = 0f
     ) {
         shader.setFloatUniform("lightDir", lightX, lightY)
-        val base = (minOf(width, height) * REFRACTION_RATIO).coerceAtMost(MAX_EDGE_PX * resolution)
+        val optics=optical.coerceIn(0f,1f)
+        shader.setFloatUniform("optical",optics)
+        val base = (minOf(width, height) * (REFRACTION_RATIO+.09f*optics)).coerceAtMost(MAX_EDGE_PX * resolution)
         shader.setFloatUniform("origin", originX, originY)
         shader.setFloatUniform("size", width, height)
         val topLeft = radii[0].coerceAtLeast(0f)

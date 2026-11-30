@@ -160,9 +160,14 @@ internal class GlassMixerView(
     private var failed=false
     private val glyph=SpeakerGlyph()
     private val materialLens=LiquidMaterial(d)
+    private val trackLenses=Array(4){LiquidMaterial(d)}
+    private val appLenses=Array(4){LiquidMaterial(d)}
     private var materialTheme=appSettings.theme
     private var appEnabled=appSettings.appVolume
-    private val appPage=AppVolumePage(this,audio,activity,right).apply{configure(appSettings.appVolume,appSettings.appPackages,appSettings.motion,appSettings.theme)}
+    private val appPage=AppVolumePage(this,audio,activity,right).apply{configure(appSettings.appVolume,appSettings.appPackages,appSettings.motion,appSettings.theme)
+        drawOpticalTrack={canvas,paint,rect,rad,alpha,index->
+            materialTheme==2 && appLenses[index].draw(canvas,paint,rect,rad,backdrop ?: blurredBackdrop,alpha,0x242b3442,volumeOptics=true)
+        }}
     private var appsOpen=false
     private var pageBlend=0f
     private var pageAnimator:ValueAnimator?=null
@@ -308,11 +313,12 @@ internal class GlassMixerView(
     }
     private fun glass(c:Canvas,r:RectF,rad:Float,index:Int,tint:Int,opacity:Int){
         if(index==0){
-            if(materialTheme!=2 || !materialLens.draw(c,p,r,rad,blurredBackdrop ?: backdrop,opacity))
+            if(materialTheme!=2 || !materialLens.draw(c,p,r,rad,backdrop ?: blurredBackdrop,opacity,0x2028282a,volumeOptics=true))
                 GlassMaterial.surface(c,p,r,rad,blurredBackdrop,materialTheme,opacity,1f)
             GlassMaterial.edge(c,p,r,rad,materialTheme,opacity,d)
         }else{
-            GlassMaterial.track(c,p,r,rad,materialTheme,opacity,d)
+            if(materialTheme!=2 || index !in 1..4 || !trackLenses[index-1].draw(c,p,r,rad,backdrop ?: blurredBackdrop,opacity,0x242b3442,volumeOptics=true))
+                GlassMaterial.track(c,p,r,rad,materialTheme,opacity,d)
         }
     }
     private fun prepareGeometry() {
