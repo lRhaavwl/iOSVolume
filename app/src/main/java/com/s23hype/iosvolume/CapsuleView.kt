@@ -134,10 +134,15 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun setPressCount(count: Int, direction: Int = 0) {
         if (dragging || showTarget == 0f) return
         presses = count.coerceAtLeast(1)
+        val enteringCompact=count>=2 && !compactMode
         if (count >= 2) compactMode = true
         expandTarget = if (compactMode) 0f else 1f
+        if(enteringCompact) {
+            // Morph from the current spring position rather than reinitializing the view.
+            stretchTarget=0f;stretchUntil=0L;edgePulseTarget=0f;edgeUntil=0L
+        }
         
-        if (direction != 0 || count > 1) pulseEdge()
+        if (!compactMode && direction != 0) pulseEdge()
         if (direction != 0) {
             stretchTarget = direction.coerceIn(-1,1)*.86f
             stretchUntil = SystemClock.uptimeMillis()+145L

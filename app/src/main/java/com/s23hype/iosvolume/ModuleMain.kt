@@ -148,6 +148,9 @@ private class VolumeBurst {
     private var last = 0L
     private var compact = false
     private var lastState: Any? = null
+    private var repeatStarted=0L
+    private var repeatLast=0L
+    private var repeatCount=0
     fun begin(now: Long): Int {
         if (now-last > 1500L) reset()
         last = now
@@ -171,14 +174,27 @@ private class VolumeBurst {
             }
             return false
         }
-        if (held) return false
+        if (held) {
+            if(!compact && now-downAt>=650L) { compact=true; return true }
+            return false
+        }
         held=true; downAt=now
         if (releasedAt != 0L && now-releasedAt in 1L..350L) compact=true
         releasedAt=0L
         return true
     }
+    // Hardware callbacks may arrive without Samsung's KEY_UP/KEY_DOWN state.
+    // A sustained burst, not a single callback, can enter compact mode.
+    fun repeat(now:Long):Boolean {
+        if(now-repeatLast>420L || repeatCount==0) { repeatStarted=now;repeatCount=0 }
+        repeatLast=now;last=now;repeatCount++
+        if(!compact && (held && now-downAt>=650L || repeatCount>=3 && now-repeatStarted>=550L)) {
+            compact=true;return true
+        }
+        return false
+    }
     fun count() = if (compact) 2 else 1
-    fun reset() { held=false; downAt=0L; releasedAt=0L; last=0L; compact=false; lastState=null }
+    fun reset() { held=false; downAt=0L; releasedAt=0L; last=0L; compact=false; lastState=null;repeatStarted=0L;repeatLast=0L;repeatCount=0 }
 }
 private class VolumeSession(private val dialog: Dialog, private val burst: VolumeBurst) {
     companion object {
@@ -228,7 +244,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if (burst.observe(state,SystemClock.uptimeMillis())) {
             lastKeyActivity=SystemClock.uptimeMillis()
             pressCount=burst.count()
-            if(mixer==null) { capsule?.setPressCount(pressCount); refreshPostMixerDismiss() }
+            if(mixer==null) { capsule?.setPressCount(pressCount); if(committed){ownDismissAfterMixer=true;refreshPostMixerDismiss()} }
             else if(!mixerClosing) {
                 if(pressCount>=2) restoreCapsule(true, true)
                 else touchMixerTimeout()
@@ -237,9 +253,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         }
     }
     fun keyPulse() {
-        // Controller callbacks may repeat while held. They refresh the level only.
+        // The first key shows the full HUD; sustained hardware input can morph it into the edge state.
         if (!closed && !closing && installed) {
             lastKeyActivity=SystemClock.uptimeMillis()
+            if(mixer==null && burst.repeat(lastKeyActivity)) {
+                pressCount=burst.count();capsule?.setPressCount(pressCount)
+            }
             if(committed && mixer==null) { ownDismissAfterMixer=true; refreshPostMixerDismiss() }
             if(mixer!=null && !mixerClosing) touchMixerTimeout()
             else refreshPostMixerDismiss()
@@ -332,7 +351,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun refreshPostMixerDismiss() {
         if(ownDismissAfterMixer && mixer==null && !closed && !closing) {
             main.removeCallbacks(postMixerDismiss)
-            main.postDelayed(postMixerDismiss,3200L)
+            main.postDelayed(postMixerDismiss,if(pressCount>=2) 2600L else 3200L)
         }
     }
     private fun mixerAllowed() = !keyguard.isKeyguardLocked &&
