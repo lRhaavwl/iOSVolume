@@ -162,12 +162,13 @@ internal class GlassMixerView(
     private val materialLens=LiquidMaterial(d)
     private val trackLenses=Array(4){LiquidMaterial(d)}
     private val appLenses=Array(4){LiquidMaterial(d)}
-    private var materialTheme=appSettings.sliderTheme
-    private var backgroundTheme=appSettings.mixerTheme
+    private var capsuleTheme=appSettings.sliderTheme
+    // The expanded mixer has one material for its background AND all tracks.
+    private var materialTheme=appSettings.mixerTheme
     private var heavyGlass=appSettings.glassStrength==1
     private val morphLens=LiquidMaterial(d)
     private var appEnabled=appSettings.appVolume
-    private val appPage=AppVolumePage(this,audio,activity,right).apply{configure(appSettings.appVolume,appSettings.appPackages,appSettings.motion,appSettings.sliderTheme)
+    private val appPage=AppVolumePage(this,audio,activity,right).apply{configure(appSettings.appVolume,appSettings.appPackages,appSettings.motion,appSettings.mixerTheme)
         drawOpticalTrack={canvas,paint,rect,rad,alpha,index->
             drawSliderMaterial(canvas,paint,rect,rad,alpha,appLenses[index])
             true
@@ -178,7 +179,7 @@ internal class GlassMixerView(
     private val tabs=RectF()
     private var tabPressed=false
     fun setAppSettings(settings:VolumeSettings){
-        materialTheme=settings.sliderTheme;backgroundTheme=settings.mixerTheme;heavyGlass=settings.glassStrength==1;appEnabled=settings.appVolume;appPage.configure(appEnabled,settings.appPackages,settings.motion,settings.sliderTheme)
+        capsuleTheme=settings.sliderTheme;materialTheme=settings.mixerTheme;heavyGlass=settings.glassStrength==1;appEnabled=settings.appVolume;appPage.configure(appEnabled,settings.appPackages,settings.motion,settings.mixerTheme)
         glassSurface.postInvalidateOnAnimation()
         if(!appEnabled && appsOpen)switchPage(false)
         invalidate()
@@ -323,11 +324,11 @@ internal class GlassMixerView(
         if(index==0){
             val t=progress.coerceIn(0f,1f)
             val blend=t*t*(3f-2f*t)
-            if(materialTheme!=backgroundTheme && blend<.999f){
+            if(capsuleTheme!=materialTheme && blend<.999f){
                 // Match capsule material at the morph origin, then transition to chosen background.
-                drawPanelMaterial(c,r,rad,materialTheme,opacity,morphLens)
-                if(blend>.001f)drawPanelMaterial(c,r,rad,backgroundTheme,(opacity*blend).toInt(),materialLens)
-            }else drawPanelMaterial(c,r,rad,backgroundTheme,opacity,materialLens)
+                drawPanelMaterial(c,r,rad,capsuleTheme,opacity,morphLens)
+                if(blend>.001f)drawPanelMaterial(c,r,rad,materialTheme,(opacity*blend).toInt(),materialLens)
+            }else drawPanelMaterial(c,r,rad,materialTheme,opacity,materialLens)
         }else{
             drawSliderMaterial(c,p,r,rad,opacity,trackLenses.getOrNull(index-1))
         }
