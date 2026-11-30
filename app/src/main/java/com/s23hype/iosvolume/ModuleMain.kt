@@ -301,13 +301,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun refreshPostMixerDismiss() {
         if(ownDismissAfterMixer && mixer==null && !closed && !closing) {
             main.removeCallbacks(postMixerDismiss)
-            main.postDelayed(postMixerDismiss,1800L)
+            main.postDelayed(postMixerDismiss,3200L)
         }
     }
     private fun mixerAllowed() = !keyguard.isKeyguardLocked &&
         dialog.context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-    fun keepMixerOpen(): Boolean = mixer!=null && !closed && !closing && mixerAllowed() &&
-        SystemClock.uptimeMillis() < mixerDeadline
+    fun keepMixerOpen(): Boolean = !closed && !closing && mixerAllowed() &&
+        (if(mixer!=null) SystemClock.uptimeMillis()<mixerDeadline else ownDismissAfterMixer)
     private fun touchMixerTimeout() {
         mixerDeadline=SystemClock.uptimeMillis()+8000L
         main.removeCallbacks(mixerTimeout); main.postDelayed(mixerTimeout,8000L)
@@ -477,11 +477,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun planned(): Rect {
         val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
-        val minY = px(36f).coerceAtMost((bounds.height()-px(230f)).coerceAtLeast(0))
-        val maxY = (bounds.height()-px(230f)-px(24f)).coerceAtLeast(minY)
+        val minY = px(36f).coerceAtMost((bounds.height()-px(264f)).coerceAtLeast(0))
+        val maxY = (bounds.height()-px(264f)-px(24f)).coerceAtLeast(minY)
         val top = bounds.top + (minY+(maxY-minY)*settings.height).toInt()
         val left = if (settings.right) bounds.right-px(100f) else bounds.left
-        if(mixer==null) return Rect(left, top, left+px(100f), top+px(230f))
+        if(mixer==null) return Rect(left, top, left+px(100f), top+px(264f))
         val mw=px(300f).coerceAtMost(bounds.width())
         val mh=px(304f).coerceAtMost(bounds.height())
         val mx=if(settings.right) bounds.right-mw else bounds.left
@@ -511,7 +511,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 val target=planned()
                 if(root.width<target.width()-px(8f) || root.height<target.height()-px(8f)) { main.postDelayed(tick,24L); return }
                 Rect(loc[0],loc[1],loc[0]+root.width,loc[1]+root.height)
-            } else Rect(loc[0], loc[1] + px(8f), loc[0] + px(94f), loc[1] + px(225f))
+            } else Rect(loc[0], loc[1] + px(8f), loc[0] + px(94f), loc[1] + px(261f))
             r.inset(-px(16f), -px(16f)); if (!r.intersect(bounds)) { close(); return }
             val display = root.display?.displayId ?: 0
             pending = true; val id = ++serial; val scale = if(mixer!=null) .42f else .50f
@@ -586,7 +586,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             gravity = Gravity.TOP or Gravity.LEFT
             val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
             val target = planned()
-            x = target.left-bounds.left; y = target.top-bounds.top; width = px(100f); height = px(230f)
+            x = target.left-bounds.left; y = target.top-bounds.top; width = px(100f); height = px(264f)
             dimAmount = 0f
             flags = flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
             setBlurBehindRadius(0)
@@ -598,7 +598,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         root.alpha=1f
         if (oldBlurRadius != null) w.setBackgroundBlurRadius(0)
         main.postDelayed(readinessTimeout, 650L)
-        v.open(pressCount >= 2)
+        v.open(true)
         v.setPressCount(pressCount)
         main.post(sampleVolume)
     }
@@ -614,7 +614,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val screen = IntArray(2); root.getLocationOnScreen(screen)
         // Samsung's native entrance translation can be large. Validate the
         // actual drawn view and window size, not its transient screen coordinates.
-        if (window?.attributes?.width != px(100f) || window?.attributes?.height != px(230f)) return
+        if (window?.attributes?.width != px(100f) || window?.attributes?.height != px(264f)) return
         try {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             window?.setBackgroundBlurRadius(0)
@@ -695,8 +695,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     true
                 }
             } else {
-                refreshPostMixerDismiss()
-                v.handle(event)
+                val handled=v.handle(event)
+                if(handled && mixer==null && !closed && !closing) {
+                    ownDismissAfterMixer=true
+                    refreshPostMixerDismiss()
+                }
+                handled
             }
         } catch (e: Throwable) { Log.e("iOSVolume","Touch failed",e); close(); false }
     }
