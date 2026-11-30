@@ -15,7 +15,7 @@ import kotlin.math.*
 /** Separate mixer renderer. No changes to the ordinary capsule draw path. */
 internal class GlassMixerView(
     context:Context, private val audio:AudioManager, private val right:Boolean,
-    private val cyan:Boolean, private val activity:()->Unit, private val close:()->Unit, private var motionStyle:Int=1, primaryStream:Int=AudioManager.STREAM_MUSIC
+    private val cyan:Boolean, private val activity:()->Unit, private val close:()->Unit, private var motionStyle:Int=1, primaryStream:Int=AudioManager.STREAM_MUSIC, appSettings:VolumeSettings=VolumeSettings()
 ):android.widget.FrameLayout(context) {
     private val d=resources.displayMetrics.density
     private fun dp(v:Float)=v*d
@@ -169,6 +169,34 @@ internal class GlassMixerView(
     private var disposed=false
     private var failed=false
     private val glyph=SpeakerGlyph()
+    private var appEnabled=appSettings.appVolume
+    private val appPage=AppVolumePage(this,audio,activity).apply{configure(appSettings.appVolume,appSettings.appPackages,appSettings.motion)}
+    private var appsOpen=false
+    private var pageBlend=0f
+    private var pageAnimator:ValueAnimator?=null
+    private val tabs=RectF()
+    private var tabPressed=false
+    fun setAppSettings(settings:VolumeSettings){
+        appEnabled=settings.appVolume;appPage.configure(appEnabled,settings.appPackages,settings.motion)
+        if(!appEnabled && appsOpen)switchPage(false)
+        invalidate()
+    }
+    private fun switchPage(on:Boolean){
+        appsOpen=on;appPage.show(on);active=-1;modePress=-1;modeDragging=false
+        pageAnimator?.cancel();pageAnimator=ValueAnimator.ofFloat(pageBlend,if(on)1f else 0f).apply{
+            duration=240L;interpolator=android.view.animation.PathInterpolator(.25f,.1f,.25f,1f)
+            addUpdateListener{pageBlend=it.animatedValue as Float;postInvalidateOnAnimation()};start()
+        }
+    }
+    private fun drawTabs(c:Canvas,alpha:Float){
+        val a=(alpha*255).toInt().coerceIn(0,255)
+        val half=tabs.width()/2;val center=tabs.left+half*(.5f+pageBlend)
+        p.style=Paint.Style.FILL;p.color=Color.argb((a*.22f).toInt(),245,247,255)
+        c.drawRoundRect(center-half/2,tabs.top,center+half/2,tabs.bottom,dp(14f),dp(14f),p)
+        text.textAlign=Paint.Align.CENTER;text.textSize=dp(12f);text.color=Color.argb(a,250,250,250)
+        c.drawText("System",tabs.left+half*.5f,tabs.centerY()+dp(4f),text)
+        c.drawText("Apps",tabs.left+half*1.5f,tabs.centerY()+dp(4f),text)
+    }
     private var lastRead=0L
     // Separate hardware layer: the expensive optical shader is cached until a new
     // capture or panel transition. Slider and mode animation never invalidates it.
@@ -210,6 +238,7 @@ internal class GlassMixerView(
         val now=android.os.SystemClock.uptimeMillis()
         if(disposed || (!force && now-lastRead<64L)) return
         lastRead=now
+        if(appsOpen)appPage.refresh()
         var dirty=false
         val mode=runCatching { audio.ringerMode }.getOrDefault(ringerMode)
         if(mode!=ringerMode){ringerMode=mode;dirty=true}
@@ -237,7 +266,7 @@ internal class GlassMixerView(
         glassSurface.postInvalidateOnAnimation()
     }
     fun open() { animateTo(1f,620L,true,null) }
-    fun closeAnimated(done:()->Unit) { active=-1; animateTo(0f,520L,false,done) }
+    fun closeAnimated(done:()->Unit) { active=-1;if(appsOpen)switchPage(false); animateTo(0f,520L,false,done) }
     private fun animateTo(to:Float,ms:Long,opening:Boolean,done:(()->Unit)?) {
         animator?.removeAllListeners(); animator?.cancel()
         animator=ValueAnimator.ofFloat(progress,to).apply {
@@ -251,7 +280,7 @@ internal class GlassMixerView(
         }
     }
     fun dispose() {
-        disposed=true; animator?.removeAllListeners(); animator?.cancel(); animator=null
+        disposed=true;appPage.dispose();pageAnimator?.cancel(); animator?.removeAllListeners(); animator?.cancel(); animator=null
         removeCallbacks(levelStep); removeCallbacks(modeStep); levelAnimating=false; modeAnimating=false; backdrop=null
         glassSurface.setLayerType(View.LAYER_TYPE_NONE,null)
     }
@@ -262,7 +291,8 @@ internal class GlassMixerView(
         val gap=dp(9f)
         val left=box.left+inner
         val right=box.right-inner
-        val top=box.top+inner
+        tabs.set(box.left+inner,box.top+dp(8f),box.right-inner,box.top+dp(34f))
+        val top=box.top+inner+(if(appEnabled)dp(30f) else 0f)
         val bottom=box.bottom-inner
         val modeH=dp(53f)
         val systemH=dp(42f)
@@ -366,6 +396,9 @@ internal class GlassMixerView(
         val outer=c.save()
         path.reset();path.addRoundRect(drawBox,corner,corner,Path.Direction.CW)
         c.clipPath(path)
+        val blend=pageBlend*((a-.65f)/.35f).coerceIn(0f,1f)
+        if(blend<.999f){
+        val layer=if(blend>.001f)c.saveLayerAlpha(box,(255*(1f-blend)).toInt())else -1
         for(i in rows.indices) {
             val order=i
             val reveal=((a-.14f-order*.06f)/(.78f-order*.06f)).coerceIn(0f,1f)
@@ -457,6 +490,10 @@ internal class GlassMixerView(
             text.color=Color.argb((modeAlpha*(if(ringerMode==modeValues[i]) 255 else 190)).toInt(),248,248,250)
             c.drawText(modeNames[i],x,modeRow.bottom-dp(4f),text)
         }
+        if(layer>=0)c.restoreToCount(layer)
+        }
+        if(blend>.001f)appPage.draw(c,box,blend)
+        if(appEnabled && a>.55f)drawTabs(c,((a-.55f)/.45f).coerceIn(0f,1f))
         c.restoreToCount(outer)
         c.restoreToCount(transform)
     }
@@ -523,6 +560,15 @@ internal class GlassMixerView(
     fun handle(e:MotionEvent) {
         activity()
         if(progress<.94f) return
+        if(e.actionMasked==MotionEvent.ACTION_DOWN && !box.contains(e.x,e.y)){close();return}
+        if(e.actionMasked==MotionEvent.ACTION_DOWN)tabPressed=appEnabled && tabs.contains(e.x,e.y)
+        if(tabPressed){
+            if(e.actionMasked==MotionEvent.ACTION_UP){tabPressed=false;if(tabs.contains(e.x,e.y))switchPage(e.x>tabs.centerX())}
+            else if(e.actionMasked==MotionEvent.ACTION_CANCEL)tabPressed=false
+            return
+        }
+        if(appsOpen){appPage.touch(e);return}
+        if(pageBlend>.05f)return
         val x=(e.x-transformPivotX)/transformScale+transformPivotX-animationOffset
         val y=(e.y-transformPivotY)/transformScale+transformPivotY
         when(e.actionMasked) {

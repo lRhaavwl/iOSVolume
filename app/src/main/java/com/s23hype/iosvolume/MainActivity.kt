@@ -18,6 +18,8 @@ class MainActivity : Activity() {
     private lateinit var cyan: Switch
     private lateinit var motion: RadioGroup
     private lateinit var startup: RadioGroup
+    private lateinit var appsEnabled:Switch
+    private lateinit var chooseApps:Button
     private var state = VolumeSettings()
     private var updating = false
     private fun dp(v: Int) = (v*resources.displayMetrics.density+.5f).toInt()
@@ -34,8 +36,22 @@ class MainActivity : Activity() {
         cyan.isChecked=state.cyan
         motion.check(4100+state.motion)
         startup.check(if(state.thinFirst)4200 else 4201)
+        appsEnabled.isChecked=state.appVolume
+        chooseApps.isEnabled=state.appVolume
+        chooseApps.text="Choose apps (${state.appPackages.size})"
         preview.state=state; preview.invalidate()
         updating=false
+    }
+    private fun pickApps(){
+        val intent=android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        val apps=packageManager.queryIntentActivities(intent,0).distinctBy{it.activityInfo.packageName}
+            .filter{it.activityInfo.packageName!=packageName}.sortedBy{it.loadLabel(packageManager).toString().lowercase()}
+        val selected=state.appPackages.toMutableSet()
+        android.app.AlertDialog.Builder(this).setTitle("Individual app volume")
+            .setMultiChoiceItems(apps.map{it.loadLabel(packageManager).toString()}.toTypedArray(),BooleanArray(apps.size){apps[it].activityInfo.packageName in selected}){_,i,checked->
+                val pkg=apps[i].activityInfo.packageName
+                if(checked)selected.add(pkg) else selected.remove(pkg)
+            }.setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->update(state.copy(appPackages=selected.toSet()))}.show()
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,6 +98,12 @@ class MainActivity : Activity() {
         }
         body.addView(motion)
         body.addView(text("Applies to the system volume capsule and expanded mixer.",13f,0xffaaaaaa.toInt()))
+        body.addView(text("Individual app volume",18f))
+        appsEnabled=Switch(this).apply { text="Enable individual app volume";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(state.copy(appVolume=checked))} }
+        body.addView(appsEnabled)
+        chooseApps=Button(this).apply { setOnClickListener{pickApps()} }
+        body.addView(chooseApps)
+        body.addView(text("Open the volume mixer and tap Apps. Playing apps appear automatically; selected apps remain available.",13f,0xffaaaaaa.toInt()))
         body.addView(text("Changes apply live. Enable System UI in LSPosed once to activate the module.",13f,0xffaaaaaa.toInt()))
         body.addView(text("Made by s23_hype · GlassLayer / drdisagree",12f,0xff888888.toInt()))
         scroll.addView(body); setContentView(scroll); render()

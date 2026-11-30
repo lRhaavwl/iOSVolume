@@ -394,6 +394,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 if (installed) {
                     capsule?.setStyle(settings)
                     mixer?.setMotion(settings.motion)
+                    mixer?.setAppSettings(settings)
                     if (moved && mixer==null) reposition()
                 } else { main.removeCallbacks(prepare); main.post(prepare) }
             }
@@ -503,7 +504,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val old=capsule ?: return
         try {
             val view=GlassMixerView(dialog.context,audio,settings.right,settings.cyan,
-                { touchMixerTimeout() },{ closeMixer() },settings.motion,activeAudioStream)
+                { touchMixerTimeout() },{ closeMixer() },settings.motion,activeAudioStream,settings)
             val source=old.currentShape()
             val oldXY=IntArray(2);old.getLocationOnScreen(oldXY)
             mixer=view; mixerClosing=false; ignoreOpeningTouch=fromTouch
