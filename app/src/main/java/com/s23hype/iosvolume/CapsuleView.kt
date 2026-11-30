@@ -9,7 +9,7 @@ import com.drdisagree.glasslayer.xposed.glass.LiquidGlassShader
 import com.drdisagree.glasslayer.xposed.glass.LiquidGlassStyle
 import kotlin.math.*
 
-internal class CapsuleView(context: Context, initial: Float, private val adjust: (Float) -> Unit, private val failure: () -> Unit) : View(context) {
+internal class CapsuleView(context: Context, initial: Float, private val adjust: (Float) -> Unit, private val failure: () -> Unit, private val frameReady: () -> Unit) : View(context) {
     private val d = resources.displayMetrics.density
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shape = RectF()
@@ -73,7 +73,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (broken || frame == null) return
-        try { drawCapsule(canvas) } catch (e: Throwable) { broken = true; android.util.Log.e("iOSVolume", "Glass shader failed", e); post { failure() } }
+        try { drawCapsule(canvas); if (shown >= .55f && width >= dp(76f) && height >= dp(205f)) post { frameReady() } } catch (e: Throwable) { broken = true; android.util.Log.e("iOSVolume", "Glass shader failed", e); post { failure() } }
     }
     private fun drawCapsule(c: Canvas) {
         check(c.isHardwareAccelerated)
