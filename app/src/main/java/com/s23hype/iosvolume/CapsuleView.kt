@@ -32,7 +32,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private val labelFace = Typeface.create("sans-serif-medium",Typeface.NORMAL)
     private var shown = 0f
     private var showTarget = 1f
-    private var expanded = .25f
+    private var expanded = 0f
     private var expandTarget = 1f
     private var level = initial
     private var target = initial
@@ -43,6 +43,11 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var last = 0L
     private var ticking = false
     private var broken = false
+    // Independent spring for real capsule deformation.
+    private var stretch = 0f
+    private var stretchVelocity = 0f
+    private var stretchTarget = 0f
+    private var stretchUntil = 0L
     private var compactAt = 0L
     private var downY = 0f
     private var downLevel = 0f
@@ -56,14 +61,27 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         backdropDirty = true
         invalidate()
     }
-    fun open() { shown = .42f; expanded = .25f; showTarget = 1f; expandTarget = 1f; start() }
-    fun collapse() { showTarget = 0f; expandTarget = 0f; start() }
+    fun open() {
+        shown = .80f; expanded = 0f; showTarget = 1f; expandTarget = 1f
+        stretch = 0f; stretchVelocity = 0f; stretchTarget = 0f; stretchUntil = 0L
+        start()
+    }
+    fun collapse() {
+        expandTarget = 0f; showTarget = 0f
+        stretchTarget = 0f; stretchUntil = 0L; start()
+    }
     fun dispose() { ticking = false; removeCallbacks(step); removeCallbacks(compact); frame = null; backgroundShader = null }
     fun setVolume(v: Float) {
         if (dragging || abs(v-target) < .001f) return
-        target = v.coerceIn(0f,1f); showTarget = 1f; expandTarget = 1f; start()
+        val next = v.coerceIn(0f,1f)
+        val delta = next - target
+        target = next; showTarget = 1f; expandTarget = 1f
+        val amount = if ((next >= .999f && delta > 0f) || (next <= .001f && delta < 0f)) .92f else (.28f + abs(delta)*1.25f).coerceAtMost(.65f)
+        stretchTarget = if (delta > 0f) amount else -amount
+        stretchUntil = SystemClock.uptimeMillis() + 92L
+        start()
     }
-    fun isAdjusting(): Boolean = dragging || abs(target-level) > .003f || abs(velocity) > .03f
+    fun isAdjusting(): Boolean = dragging || abs(target-level) > .003f || abs(velocity) > .03f || abs(stretch-stretchTarget) > .025f
     private val compact = Runnable { if (!dragging && showTarget > 0f) { expandTarget = 0f; start() } }
     private fun scheduleCompact(delay: Long) { compactAt = SystemClock.uptimeMillis()+delay; removeCallbacks(compact); postDelayed(compact, delay) }
     private fun start() { if (!ticking) { ticking = true; last = 0L; postOnAnimation(step) } }
@@ -73,16 +91,18 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             val now = System.nanoTime()
             val elapsed = if (last == 0L) 1f/120f else ((now-last)/1e9f).coerceIn(.001f,.10f)
             last = now
-            
+            if (!dragging && SystemClock.uptimeMillis() >= stretchUntil) stretchTarget = 0f
             val steps = ceil(elapsed * 120f).toInt().coerceIn(1,12)
             val dt = elapsed / steps
             repeat(steps) {
                 velocity += ((target-level)*920f - velocity*51f)*dt; level += velocity*dt
                 shapeVelocity += ((expandTarget-expanded)*520f - shapeVelocity*34f)*dt; expanded += shapeVelocity*dt
                 showVelocity += ((showTarget-shown)*650f - showVelocity*42f)*dt; shown += showVelocity*dt
+                stretchVelocity += ((stretchTarget-stretch)*760f - stretchVelocity*31f)*dt
+                stretch += stretchVelocity*dt
             }
             invalidate()
-            if (abs(shown-showTarget)<.002f && abs(showVelocity)<.01f && abs(expanded-expandTarget)<.002f && abs(shapeVelocity)<.01f && abs(level-target)<.002f && abs(velocity)<.01f) { shown=showTarget; expanded=expandTarget; level=target; ticking=false; invalidate() }
+            if (abs(shown-showTarget)<.002f && abs(showVelocity)<.01f && abs(expanded-expandTarget)<.002f && abs(shapeVelocity)<.01f && abs(level-target)<.002f && abs(velocity)<.01f && abs(stretch-stretchTarget)<.002f && abs(stretchVelocity)<.01f && (dragging || stretchTarget==0f)) { shown=showTarget; expanded=expandTarget; level=target; stretch=stretchTarget; ticking=false; invalidate() }
             if (ticking) postOnAnimation(this)
         }
     }
@@ -94,11 +114,16 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private fun drawCapsule(c: Canvas) {
         check(c.isHardwareAccelerated)
         val t = expanded.coerceIn(0f,1.06f); val vis = shown.coerceIn(0f,1f)
-        val w = dp(lerp(12f,58f,t)) * lerp(.84f,1f,vis)
-        val h = dp(lerp(140f,170f,t)) * lerp(.85f,1f,vis)
-        val left = dp(lerp(4f,14f,t)) - (1f-vis)*dp(9f)
-        val top = dp(28f)+(dp(170f)-h)*.5f
-        shape.set(left,top,left+w,top+h)
+        // Recompute geometry so refraction, rim, fill and icon all follow the stretch.
+        val elastic = stretch.coerceIn(-1.12f,1.12f)
+        val w = dp(lerp(46f,58f,t) - 2.8f*abs(elastic)) * lerp(.92f,1f,vis)
+        val baseH = dp(lerp(140f,170f,t)) * lerp(.96f,1f,vis)
+        val centerX = dp(lerp(34f,43f,t)) - (1f-vis)*dp(5f)
+        val baseTop = dp(28f)+(dp(170f)-baseH)*.5f
+        val top = baseTop-dp(9f)*max(elastic,0f)-dp(2f)*max(-elastic,0f)
+        val bottom = baseTop+baseH+dp(10f)*max(-elastic,0f)+dp(2f)*max(elastic,0f)
+        shape.set(centerX-w*.5f,top,centerX+w*.5f,bottom)
+        val h = shape.height()
         val radius = w*.5f
         clip.reset(); clip.addRoundRect(shape,radius,radius,Path.Direction.CW)
         val shader = backgroundShader
@@ -136,18 +161,19 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         p.color=Color.WHITE; p.shader=rimShader; p.alpha=(vis*255).toInt()
         c.drawRoundRect(shape,radius,radius,p); p.shader=null; p.style=Paint.Style.FILL
         lastShape.set(shape)
-        if (t>.30f) {
-            val a=((t-.30f)/.70f).coerceIn(0f,1f)*vis
+        if (vis>.01f) {
+            val a=vis
             val centerX=shape.centerX(); val centerY=shape.bottom-h*.17f
             p.color=if (fillTop < centerY-dp(9f)) Color.argb((a*175).toInt(),87,86,84) else Color.argb((a*155).toInt(),238,237,229)
-            drawSpeaker(c,centerX,centerY,dp(.82f)*lerp(.80f,1f,t.coerceIn(0f,1f)),level)
-            p.color=Color.argb((a*245).toInt(),255,255,255); p.textSize=dp(13.4f); p.typeface=labelFace; p.textAlign=Paint.Align.CENTER
-            c.drawText("Volume",centerX,shape.top-dp(10f),p)
+            drawSpeaker(c,centerX,centerY,dp(.82f)*lerp(.83f,1f,t.coerceIn(0f,1f)),level)
+            val labelAlpha = ((t-.18f)/.82f).coerceIn(0f,1f)*vis
+            p.color=Color.argb((labelAlpha*245).toInt(),255,255,255); p.textSize=dp(13.4f); p.typeface=labelFace; p.textAlign=Paint.Align.CENTER
+            c.drawText("Volume",centerX,max(dp(13.8f),shape.top-dp(8f)),p)
         }
     }
     private fun drawSpeaker(c: Canvas,x: Float,y: Float,s: Float,v: Float) {
         val saved=c.save(); c.translate(x,y); c.scale(s,s)
-        val right = when { v < .015f -> 12f; v > .74f -> 27f; v > .36f -> 19f; else -> 11f }
+        val right = if (v < .015f) 12f else 11f+8f*((v-.24f)/.18f).coerceIn(0f,1f)+8f*((v-.62f)/.18f).coerceIn(0f,1f)
         c.translate(-(right-12f)*.5f,0f)
         icon.reset(); icon.moveTo(-10f,-4f); icon.lineTo(-5f,-4f); icon.lineTo(1f,-9f); icon.quadTo(3f,-10f,3f,-7f); icon.lineTo(3f,7f); icon.quadTo(3f,10f,1f,9f); icon.lineTo(-5f,4f); icon.lineTo(-10f,4f); icon.quadTo(-12f,4f,-12f,2f); icon.lineTo(-12f,-2f); icon.quadTo(-12f,-4f,-10f,-4f); icon.close(); c.drawPath(icon,p)
         p.style=Paint.Style.STROKE; p.strokeWidth=2.2f; p.strokeCap=Paint.Cap.ROUND
@@ -165,8 +191,22 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun handle(e: MotionEvent): Boolean {
         when(e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { if (!shape.contains(e.x,e.y)) return false; dragging=true; removeCallbacks(compact); expandTarget=1f; hasDragged=false; downY=e.y; downLevel=level; start(); return true }
-            MotionEvent.ACTION_MOVE -> if(dragging) { if(abs(e.y-downY)>dp(3f))hasDragged=true; if(hasDragged){ target=(downLevel+(downY-e.y)/dp(174f)).coerceIn(0f,1f); level=target; velocity=0f; invalidate(); adjust(target) }; return true }
-            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> if(dragging){ dragging=false; if(!hasDragged)performClick(); return true }
+            MotionEvent.ACTION_MOVE -> if(dragging) {
+                if(abs(e.y-downY)>dp(3f))hasDragged=true
+                if(hasDragged){
+                    val raw=downLevel+(downY-e.y)/dp(170f)
+                    val next=raw.coerceIn(0f,1f)
+                    val delta=next-target
+                    stretchTarget=when {
+                        raw>1f -> (1f-exp(-(raw-1f)*4f))
+                        raw<0f -> -(1f-exp(raw*4f))
+                        else -> (delta*5f).coerceIn(-.48f,.48f)
+                    }
+                    target=next; level=target; velocity=0f
+                    invalidate(); start(); adjust(target)
+                }; return true
+            }
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> if(dragging){ dragging=false; stretchTarget=0f; stretchUntil=0L; start(); if(!hasDragged)performClick(); return true }
         }; return false
     }
     override fun performClick(): Boolean { super.performClick(); return true }
