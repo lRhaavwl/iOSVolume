@@ -261,27 +261,72 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var lastObserved = -1
     private var pressCount = 1
     private var lastDirection = 0
-    private fun observeKey(state: Any?) {
-        if (burst.observe(state,SystemClock.uptimeMillis())) {
-            lastKeyActivity=SystemClock.uptimeMillis()
-            pressCount=burst.count()
-            if(mixer==null) { if(committed){ownDismissAfterMixer=true;refreshPostMixerDismiss()} }
-            else if(!mixerClosing) {
-                touchMixerTimeout()
-            }
-            Log.d("iOSVolume","Key down; compact=${pressCount>=2}")
+    private var firstNativeDown=0L
+    private var nativeDown=false
+    private var nativeRelease=false
+    private var lastNativeEvent=0L
+    private var lastNativeState:Any?=null
+    private var firstControllerAt=0L
+    private var controllerAt=0L
+    private var subsequentKey=false
+    private fun markSubsequentKey() {
+        subsequentKey=true
+        pressCount=2
+        if(mixer==null && capsule?.touchInProgress()!=true) capsule?.shrinkToEdge()
+    }
+    private fun keepHudForKey() {
+        lastKeyActivity=SystemClock.uptimeMillis()
+        if(mixer==null && committed) { ownDismissAfterMixer=true;refreshPostMixerDismiss() }
+        else if(mixer!=null && !mixerClosing)touchMixerTimeout()
+    }
+    private fun observeKey(state:Any?) {
+        if(state==null || state===lastNativeState)return
+        val type=state.call("getStateType")?.toString() ?: return
+        val down=when(type) {
+            "STATE_KEY_DOWN" -> true
+            "STATE_KEY_UP" -> false
+            "STATE_KEY_EVENT" -> state.call("isKeyDown") as? Boolean ?: return
+            else -> return
         }
+        lastNativeState=state
+        val now=SystemClock.uptimeMillis()
+        val previousEvent=lastNativeEvent
+        lastNativeEvent=now
+        if(!down) {
+            nativeDown=false
+            nativeRelease=true
+            return
+        }
+        if(nativeDown) {
+            // Held key repeats count as continued adjustment, not a new initial press.
+            if(now-firstNativeDown>=350L && now-previousEvent>=45L)markSubsequentKey()
+            keepHudForKey();return
+        }
+        nativeDown=true
+        // Some Samsung builds deliver the first DOWN before onStart. The first
+        // visible HUD already represents that press; a later DOWN after its UP
+        // is the second press even if the opening DOWN was not delivered.
+        if(firstNativeDown!=0L || nativeRelease || (committed && now-startedAt>=180L))markSubsequentKey()
+        if(firstNativeDown==0L)firstNativeDown=now
+        nativeRelease=false
+        keepHudForKey()
     }
     fun keyPulse() {
-        // The first key shows the full HUD; sustained hardware input can morph it into the edge state.
-        if (!closed && !closing && installed) {
-            lastKeyActivity=SystemClock.uptimeMillis()
-            // Keep the selected HUD state during hardware repeats; touch owns expansion.
-            if(committed && mixer==null) { ownDismissAfterMixer=true; refreshPostMixerDismiss() }
-            if(mixer!=null && !mixerClosing) touchMixerTimeout()
-            else refreshPostMixerDismiss()
-            updateVolume()
+        if(closed || closing)return
+        val now=SystemClock.uptimeMillis()
+        // FROM_KEY is a fallback for firmware missing Samsung DOWN/UP.
+        // Never count the same native key plus controller callback twice.
+        if(now-controllerAt>=55L) {
+            controllerAt=now
+            if(firstControllerAt==0L) {
+                firstControllerAt=now
+                if(firstNativeDown==0L && lastNativeEvent==0L && committed && now-startedAt>=180L)markSubsequentKey()
+            } else if(now-firstControllerAt>=100L && (lastNativeEvent==0L || now-lastNativeEvent>150L)) {
+                markSubsequentKey()
+            }
         }
+        keepHudForKey()
+        if(installed)updateVolume()
     }
     private var settings = cachedSettings
     private var settingsLoaded=haveCachedSettings
@@ -381,11 +426,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(closed || closing || mixer!=null || !dialog.isShowing)return
         val v=capsule ?: return
         if(v.touchInProgress()) {refreshPostMixerDismiss();return}
-        if(!v.isCompact()) {
-            v.shrinkToEdge()
-            refreshPostMixerDismiss()
-            return
-        }
+        // A single press by itself dismisses the full capsule without entering edge mode.
         ownDismissAfterMixer=false
         runCatching { dialog.field("panelView").call("startDismissAnimation") }
         main.postDelayed(finishDismiss,450L)
@@ -527,7 +568,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     fun begin() {
         startedAt = SystemClock.uptimeMillis()
-        pressCount = burst.begin(startedAt)
+        pressCount = 1
+        burst.reset()
         runCatching {
             dialog.context.contentResolver.registerContentObserver(VolumeSettings.URI, false, settingsObserver)
             observerRegistered = true
@@ -588,7 +630,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 lastObserved = current
                 if (previous >= 0) {
                     lastDirection = current.compareTo(previous)
-                    lastKeyActivity=SystemClock.uptimeMillis()
+                    val now=SystemClock.uptimeMillis()
+                    lastKeyActivity=now
+                    if(committed && mixer==null && now-startedAt>=220L &&
+                        lastNativeEvent==0L && controllerAt==0L && capsule?.touchInProgress()!=true) {
+                        markSubsequentKey()
+                    }
                     if(committed && mixer==null && mediaOnly()) { ownDismissAfterMixer=true;refreshPostMixerDismiss() }
                 }
                 if(mixer==null) { capsule?.setVolume(current.toFloat() / maxVolume); refreshPostMixerDismiss() }
@@ -723,7 +770,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         v.setStyle(settings)
         v.onLongPress = { openMixer() }
         v.onExpandedByTouch = {
-            pressCount = 1; burst.reset()
+            pressCount = 1; burst.reset();subsequentKey=false
+            firstNativeDown=SystemClock.uptimeMillis();nativeDown=false;nativeRelease=false
+            firstControllerAt=SystemClock.uptimeMillis()
             ownDismissAfterMixer=true
             main.removeCallbacks(postMixerDismiss);main.removeCallbacks(finishDismiss)
         }
@@ -766,6 +815,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if (oldBlurRadius != null) w.setBackgroundBlurRadius(0)
         main.postDelayed(readinessTimeout, 650L)
         v.open(settings.thinFirst)
+        if(subsequentKey && !settings.thinFirst)v.shrinkToEdge()
         main.post(sampleVolume)
     }
     private fun confirmFrame() {

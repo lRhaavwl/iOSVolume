@@ -65,13 +65,13 @@ class MainActivity : Activity() {
         body.addView(text("First volume bar",18f))
         startup=RadioGroup(this).apply {
             orientation=RadioGroup.VERTICAL
-            listOf("Thin bar first", "Full bar first").forEachIndexed { i,title ->
+            listOf("Thin bar first", "Full bar first (iOS behavior)").forEachIndexed { i,title ->
                 addView(RadioButton(this@MainActivity).apply { id=4200+i;text=title;setTextColor(Color.WHITE) })
             }
             setOnCheckedChangeListener { _,id -> if(!updating && id in 4200..4201)update(state.copy(thinFirst=id==4200)) }
         }
         body.addView(startup)
-        body.addView(text("Tap the thin bar to expand. Release after adjusting to return to the edge.",13f,0xffaaaaaa.toInt()))
+        body.addView(text("Full bar first: the next volume-button press shrinks it to the edge. Tap the thin bar to expand.",13f,0xffaaaaaa.toInt()))
         body.addView(text("Volume animation",18f))
         motion=RadioGroup(this).apply {
             orientation=RadioGroup.VERTICAL
