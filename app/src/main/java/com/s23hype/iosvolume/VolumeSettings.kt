@@ -7,20 +7,20 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 
-internal data class VolumeSettings(val right: Boolean = false, val height: Float = .24f, val cyan: Boolean = false) {
+internal data class VolumeSettings(val right: Boolean = false, val height: Float = .24f, val cyan: Boolean = false, val motion: Int = 1) {
     companion object {
         val URI: Uri = Uri.parse("content://com.s23hype.iosvolume.settings/position")
         fun local(c: Context): VolumeSettings {
             val p = c.getSharedPreferences("appearance", Context.MODE_PRIVATE)
-            return VolumeSettings(p.getBoolean("right",false),p.getFloat("height",.24f).coerceIn(0f,1f),p.getBoolean("cyan",false))
+            return VolumeSettings(p.getBoolean("right",false),p.getFloat("height",.24f).coerceIn(0f,1f),p.getBoolean("cyan",false),p.getInt("motion",1).coerceIn(0,2))
         }
         fun read(c: Context): VolumeSettings = try {
             c.contentResolver.query(URI,null,null,null,null)?.use {
-                if (it.moveToFirst()) VolumeSettings(it.getInt(0)!=0,it.getFloat(1).coerceIn(0f,1f),it.getInt(2)!=0) else VolumeSettings()
+                if (it.moveToFirst()) VolumeSettings(it.getInt(0)!=0,it.getFloat(1).coerceIn(0f,1f),it.getInt(2)!=0,if(it.columnCount>3)it.getInt(3).coerceIn(0,2) else 1) else VolumeSettings()
             } ?: VolumeSettings()
         } catch (e: Throwable) { android.util.Log.w("iOSVolume","Settings unavailable",e); VolumeSettings() }
         fun save(c: Context, s: VolumeSettings) {
-            c.getSharedPreferences("appearance",Context.MODE_PRIVATE).edit().putBoolean("right",s.right).putFloat("height",s.height).putBoolean("cyan",s.cyan).apply()
+            c.getSharedPreferences("appearance",Context.MODE_PRIVATE).edit().putBoolean("right",s.right).putFloat("height",s.height).putBoolean("cyan",s.cyan).putInt("motion",s.motion).apply()
             c.contentResolver.notifyChange(URI,null)
         }
     }
@@ -31,7 +31,7 @@ class SettingsProvider : ContentProvider() {
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
         require(uri == VolumeSettings.URI)
         val s = VolumeSettings.local(requireNotNull(context))
-        return MatrixCursor(arrayOf("right","height","cyan")).apply { addRow(arrayOf(if(s.right) 1 else 0,s.height,if(s.cyan) 1 else 0)) }
+        return MatrixCursor(arrayOf("right","height","cyan","motion")).apply { addRow(arrayOf(if(s.right) 1 else 0,s.height,if(s.cyan) 1 else 0,s.motion)) }
     }
     override fun getType(uri: Uri): String? = if(uri==VolumeSettings.URI) "vnd.android.cursor.item/vnd.s23hype.iosvolume.position" else null
     override fun insert(uri: Uri, values: ContentValues?): Uri? = throw SecurityException("Read only")

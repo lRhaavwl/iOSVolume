@@ -16,6 +16,7 @@ class MainActivity : Activity() {
     private lateinit var right: Button
     private lateinit var height: SeekBar
     private lateinit var cyan: Switch
+    private lateinit var motion: RadioGroup
     private var state = VolumeSettings()
     private var updating = false
     private fun dp(v: Int) = (v*resources.displayMetrics.density+.5f).toInt()
@@ -30,6 +31,7 @@ class MainActivity : Activity() {
         right.alpha=if(state.right) 1f else .55f
         height.progress=(state.height*100).toInt()
         cyan.isChecked=state.cyan
+        motion.check(4100+state.motion)
         preview.state=state; preview.invalidate()
         updating=false
     }
@@ -58,6 +60,16 @@ class MainActivity : Activity() {
         body.addView(height)
         cyan=Switch(this).apply { text="Cyan speaker icon"; setTextColor(Color.WHITE); setOnCheckedChangeListener { _,checked -> if(!updating) update(state.copy(cyan=checked)) } }
         body.addView(cyan)
+        body.addView(text("Volume animation",18f))
+        motion=RadioGroup(this).apply {
+            orientation=RadioGroup.VERTICAL
+            listOf("Classic", "Liquid wave", "Liquid wave + particles").forEachIndexed { i, title ->
+                addView(RadioButton(this@MainActivity).apply { id=4100+i; text=title; setTextColor(Color.WHITE) })
+            }
+            setOnCheckedChangeListener { _, id -> if(!updating && id in 4100..4102) update(state.copy(motion=id-4100)) }
+        }
+        body.addView(motion)
+        body.addView(text("Applies to the system volume capsule and expanded mixer.",13f,0xffaaaaaa.toInt()))
         body.addView(text("Changes apply live. Enable System UI in LSPosed once to activate the module.",13f,0xffaaaaaa.toInt()))
         body.addView(text("Made by s23_hype · GlassLayer / drdisagree",12f,0xff888888.toInt()))
         scroll.addView(body); setContentView(scroll); render()

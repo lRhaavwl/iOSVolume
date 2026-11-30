@@ -14,6 +14,9 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shape = RectF()
     private val clip = Path()
+    private val liquid = LiquidFill()
+    private var motionStyle=1
+    private var waveMoving=false
     private val edgePath = Path()
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var edgePulse = 0f
@@ -89,13 +92,14 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         invalidate()
     }
     fun setStyle(settings: VolumeSettings) {
-        rightSide = settings.right; cyan = settings.cyan; invalidate()
+        rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; invalidate()
     }
     fun clearBackdrop() { frame = null; backgroundShader = null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
     fun open(startCompact: Boolean = false) {
         shown = .78f; expanded = if (startCompact) 0f else .80f; showTarget = 1f
         shapeVelocity=0f; showVelocity=0f; removeCallbacks(compact)
+        liquid.reset(level);waveMoving=false
         
         compactMode = startCompact; presses = if (startCompact) 2 else 1
         expandTarget = if (startCompact) 0f else 1f
@@ -163,8 +167,9 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                 edgeVelocity += ((edgePulseTarget-edgePulse)*820f-edgeVelocity*39f)*dt
                 edgePulse += edgeVelocity*dt
             }
+            waveMoving=liquid.advance(level,elapsed)
             invalidate()
-            if (abs(shown-showTarget)<.002f && abs(showVelocity)<.01f && abs(expanded-expandTarget)<.002f && abs(shapeVelocity)<.01f && abs(level-target)<.002f && abs(velocity)<.01f && abs(stretch-stretchTarget)<.002f && abs(stretchVelocity)<.01f && (dragging || stretchTarget==0f) && edgePulseTarget==0f && abs(edgePulse)<.003f && abs(edgeVelocity)<.02f) { shown=showTarget; expanded=expandTarget; level=target; stretch=stretchTarget; edgePulse=0f; edgeVelocity=0f; ticking=false; invalidate() }
+            if (!waveMoving && abs(shown-showTarget)<.002f && abs(showVelocity)<.01f && abs(expanded-expandTarget)<.002f && abs(shapeVelocity)<.01f && abs(level-target)<.002f && abs(velocity)<.01f && abs(stretch-stretchTarget)<.002f && abs(stretchVelocity)<.01f && (dragging || stretchTarget==0f) && edgePulseTarget==0f && abs(edgePulse)<.003f && abs(edgeVelocity)<.02f) { shown=showTarget; expanded=expandTarget; level=target; stretch=stretchTarget; edgePulse=0f; edgeVelocity=0f; ticking=false; invalidate() }
             if (ticking) postOnAnimation(this)
         }
     }
@@ -206,9 +211,10 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val saved = c.save()
         c.clipPath(clip)
         val fillTop = shape.bottom - h*progress
+        val fillPath=liquid.make(shape,progress,motionStyle)
         val glassClip=c.save()
         // Do not run the costly refraction shader under the opaque white fill.
-        c.clipRect(shape.left,shape.top,shape.right,fillTop)
+        c.clipOutPath(fillPath)
         p.style=Paint.Style.FILL
         if (shader != null) {
             val oldX = loc[0]; val oldY = loc[1]
@@ -233,7 +239,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         c.drawRoundRect(shape,radius,radius,p); p.shader=null
         c.restoreToCount(glassClip)
         p.color=Color.argb((vis*255).toInt(),250,250,248)
-        c.drawRect(shape.left,fillTop,shape.right,shape.bottom,p)
+        c.drawPath(fillPath,p)
+        liquid.particles(c,shape,progress,motionStyle,vis)
         c.restoreToCount(saved)
         p.style=Paint.Style.STROKE; p.strokeWidth=dp(lerp(.48f,.7f,expansion))
         p.color=Color.WHITE; p.shader=rimShader; p.alpha=(vis*255).toInt()
@@ -292,6 +299,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                             else -> (delta*5f).coerceIn(-.48f,.48f)
                         }
                         target=next; level=target; velocity=0f
+                        liquid.advance(level,1f/60f)
                         invalidate(); start(); adjust(target)
                     }
                     return true

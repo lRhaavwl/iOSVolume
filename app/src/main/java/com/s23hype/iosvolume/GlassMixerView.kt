@@ -15,7 +15,7 @@ import kotlin.math.*
 /** Separate mixer renderer. No changes to the ordinary capsule draw path. */
 internal class GlassMixerView(
     context:Context, private val audio:AudioManager, private val right:Boolean,
-    private val cyan:Boolean, private val activity:()->Unit, private val close:()->Unit
+    private val cyan:Boolean, private val activity:()->Unit, private val close:()->Unit, private var motionStyle:Int=1
 ):View(context) {
     private val d=resources.displayMetrics.density
     private fun dp(v:Float)=v*d
@@ -86,6 +86,9 @@ internal class GlassMixerView(
     private val borderColors=intArrayOf(0x88ffffff.toInt(),0x22777780,0x55444450,0x77ffffff)
     private val borderStops=floatArrayOf(0f,.24f,.76f,1f)
     private val drawn=FloatArray(streams.size)
+    private val liquid=Array(4){LiquidFill()}
+    private var levelFrame=0L
+    fun setMotion(style:Int){motionStyle=style;invalidate()}
     private val lastBounds=Array(streams.size+1){RectF()}
     private var shaderDirty=true
     private var animationOffset=0f
@@ -95,15 +98,19 @@ internal class GlassMixerView(
         override fun run() {
             if(disposed){levelAnimating=false;return}
             var moving=false
+            val now=System.nanoTime()
+            val dt=if(levelFrame==0L)1f/120f else ((now-levelFrame)/1e9f).coerceIn(.004f,.06f)
+            levelFrame=now
             for(i in levels.indices) {
                 val delta=levels[i]-drawn[i]
-                if(abs(delta)>.001f){drawn[i]+=delta*.32f;moving=true}else drawn[i]=levels[i]
+                if(abs(delta)>.001f){drawn[i]+=delta*(1f-exp(-dt*18f));moving=true}else drawn[i]=levels[i]
+                if(i<4 && liquid[i].advance(drawn[i],dt))moving=true
             }
             invalidate()
             if(moving)postOnAnimation(this)else levelAnimating=false
         }
     }
-    private fun animateLevels() { if(!levelAnimating){levelAnimating=true;postOnAnimation(levelStep)} }
+    private fun animateLevels() { if(!levelAnimating){levelAnimating=true;levelFrame=0L;postOnAnimation(levelStep)} }
     private val path=Path()
     private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val text=Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL) }
@@ -168,7 +175,7 @@ internal class GlassMixerView(
             val n=runCatching { audio.getStreamVolume(streams[i]) }.getOrDefault((levels[i]*maxima[i]).roundToInt()).toFloat()/maxima[i]
             if(abs(n-levels[i])>.001f) { levels[i]=n.coerceIn(0f,1f); dirty=true }
         }
-        if(firstLevels){levels.copyInto(drawn);firstLevels=false}
+        if(firstLevels){levels.copyInto(drawn);for(i in 0..3)liquid[i].reset(drawn[i]);firstLevels=false}
         if(dirty) animateLevels()
     }
     fun setBackdrop(bitmap:Bitmap,rect:Rect,x:Float,y:Float) {
@@ -300,23 +307,25 @@ internal class GlassMixerView(
                 // Same capsule treatment as the original volume panel: clear lens,
                 // straight fill boundary, rounded ends and a bottom anchored symbol.
                 val fillTop=r.bottom-r.height()*f
+                val fillPath=liquid[i].make(r,f,motionStyle)
                 val clipped=c.save()
                 path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
-                val empty=c.save();c.clipRect(r.left,r.top,r.right,fillTop)
+                val empty=c.save();c.clipOutPath(fillPath)
                 glass(c,r,rad,i+1,Color.argb(75,30,31,37),alpha)
                 c.restoreToCount(empty)
                 p.color=Color.argb(alpha,250,250,248)
-                c.drawRect(r.left,fillTop,r.right,r.bottom,p)
+                c.drawPath(fillPath,p)
+                liquid[i].particles(c,r,f,motionStyle,appear)
                 c.restoreToCount(clipped)
                 p.style=Paint.Style.STROKE;p.strokeWidth=dp(.6f);p.color=Color.argb((appear*75).toInt(),225,225,230)
                 c.drawRoundRect(r,rad,rad,p);p.style=Paint.Style.FILL
                 val iy=r.bottom-r.width()*.49f
                 // Draw the symbol in both clipped regions for correct contrast at any volume.
                 val save=c.save();path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
-                val top=c.save();c.clipRect(r.left,r.top,r.right,fillTop)
+                val top=c.save();c.clipOutPath(fillPath)
                 drawIcon(c,i,r.centerX(),iy,Color.argb(alpha,242,242,245))
                 c.restoreToCount(top)
-                val low=c.save();c.clipRect(r.left,fillTop,r.right,r.bottom)
+                val low=c.save();c.clipPath(fillPath)
                 drawIcon(c,i,r.centerX(),iy,Color.argb(alpha,72,72,77))
                 c.restoreToCount(low);c.restoreToCount(save)
             } else {

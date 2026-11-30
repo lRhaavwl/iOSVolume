@@ -123,6 +123,18 @@ class ModuleMain : XposedModule() {
                     result
                 }
             }.onFailure { Log.w("iOSVolume", "Optional controller key hook unavailable", it) }
+            runCatching {
+                val setter=android.view.Window::class.java.getDeclaredMethod("setAttributes",WindowManager.LayoutParams::class.java)
+                hook(setter).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
+                    guarded {
+                        val attrs=chain.args.firstOrNull() as? WindowManager.LayoutParams
+                        if(attrs!=null && Looper.myLooper()==Looper.getMainLooper()) {
+                            sessions.values.firstOrNull { it.ownsWindow(chain.thisObject) }?.constrainAttributes(attrs)
+                        }
+                    }
+                    chain.proceed()
+                }
+            }.onFailure { Log.w("iOSVolume","Window attribute hook unavailable",it) }
             Log.i("iOSVolume", "Samsung volume hooks installed")
         } catch (e: Throwable) { Log.e("iOSVolume", "Unsupported SystemUI; retaining stock panel", e) }
     }
@@ -190,6 +202,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var oldClipToOutline = false
     private var lastCaptureStart = 0L
     private var lastPinnedAt = 0L
+    private var lastKeyActivity=0L
+    private var lastCaptureX=Int.MIN_VALUE
+    private var lastCaptureY=Int.MIN_VALUE
     private var savedNativeTransform: FloatArray? = null
     private var hasBackdrop = false
     private var closing = false
@@ -202,6 +217,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var lastDirection = 0
     private fun observeKey(state: Any?) {
         if (burst.observe(state,SystemClock.uptimeMillis())) {
+            lastKeyActivity=SystemClock.uptimeMillis()
             pressCount=burst.count()
             if(mixer==null) { capsule?.setPressCount(pressCount); refreshPostMixerDismiss() }
             else if(!mixerClosing) {
@@ -214,6 +230,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     fun keyPulse() {
         // Controller callbacks may repeat while held. They refresh the level only.
         if (!closed && !closing && installed) {
+            lastKeyActivity=SystemClock.uptimeMillis()
+            if(committed && mixer==null) { ownDismissAfterMixer=true; refreshPostMixerDismiss() }
             if(mixer!=null && !mixerClosing) touchMixerTimeout()
             else refreshPostMixerDismiss()
             updateVolume()
@@ -243,6 +261,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 settings = next
                 if (installed) {
                     capsule?.setStyle(settings)
+                    mixer?.setMotion(settings.motion)
                     if (moved && mixer==null) reposition()
                 } else { main.removeCallbacks(prepare); main.post(prepare) }
             }
@@ -310,7 +329,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun mixerAllowed() = !keyguard.isKeyguardLocked &&
         dialog.context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
     fun keepMixerOpen(): Boolean = !closed && !closing && mixerAllowed() &&
-        (if(mixer!=null) SystemClock.uptimeMillis()<mixerDeadline else ownDismissAfterMixer)
+        (if(mixer!=null) SystemClock.uptimeMillis()<mixerDeadline else ownDismissAfterMixer && mediaOnly())
     private fun touchMixerTimeout() {
         mixerDeadline=SystemClock.uptimeMillis()+8000L
         main.removeCallbacks(mixerTimeout); main.postDelayed(mixerTimeout,8000L)
@@ -326,7 +345,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val old=capsule ?: return
         try {
             val view=GlassMixerView(dialog.context,audio,settings.right,settings.cyan,
-                { touchMixerTimeout() },{ closeMixer() })
+                { touchMixerTimeout() },{ closeMixer() },settings.motion)
             mixer=view; mixerClosing=false; ignoreOpeningTouch=fromTouch
             mixerOriginalFlags=window?.attributes?.flags
             touchMixerTimeout()
@@ -463,7 +482,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             if (current != lastObserved) {
                 val previous = lastObserved
                 lastObserved = current
-                if (previous >= 0) lastDirection = current.compareTo(previous)
+                if (previous >= 0) {
+                    lastDirection = current.compareTo(previous)
+                    lastKeyActivity=SystemClock.uptimeMillis()
+                    if(committed && mixer==null && mediaOnly()) { ownDismissAfterMixer=true;refreshPostMixerDismiss() }
+                }
                 if(mixer==null) { capsule?.setVolume(current.toFloat() / maxVolume); refreshPostMixerDismiss() }
                 else if(!mixerClosing) touchMixerTimeout()
 
@@ -496,7 +519,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         // One capture at a time, paced by elapsed time instead of waiting 100 ms
         // after every callback. Spring geometry is always display-vsync driven.
         val now = SystemClock.uptimeMillis()
-        val interval = if(mixer!=null) 48L else if (capsule?.isAdjusting() == true) 48L else 33L
+        val interval = if(mixer!=null) 48L else if (capsule?.isAdjusting() == true) 100L else 40L
         val wait = interval-(now-lastCaptureStart)
         if (wait>0L) { main.postDelayed(tick,wait); return }
         lastCaptureStart=now
@@ -509,6 +532,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             if (surface == null || !surface.isValid) { retry(); return }
             val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
             val loc = IntArray(2); root.getLocationOnScreen(loc)
+            val expected=planned()
+            if(kotlin.math.abs(loc[0]-expected.left)>px(12f)) { pinWindow(); main.postDelayed(tick,48L); return }
+            val captureX=loc[0];val captureY=loc[1]
             // Only capture the small capsule region, not the entire dialog.
             val r = if(mixer!=null) {
                 val target=planned()
@@ -537,6 +563,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             val full = kotlin.math.abs(bitmap.width - bounds.width()*scale) <= 5 &&
                                 kotlin.math.abs(bitmap.height - bounds.height()*scale) <= 5
                             if (!cropped && !full) { Log.w("iOSVolume", "Unexpected capture dimensions: ${bitmap.width}x${bitmap.height}"); retry(); return@post }
+                            val actual=IntArray(2);root.getLocationOnScreen(actual)
+                            if(kotlin.math.abs(actual[0]-captureX)>px(8f) || kotlin.math.abs(actual[1]-captureY)>px(8f)) { main.postDelayed(tick,48L);return@post }
                             val source = if (cropped) r else bounds
                             val sx=bitmap.width.toFloat()/source.width(); val sy=bitmap.height.toFloat()/source.height()
                             val mv=mixer
@@ -544,7 +572,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             else capsule?.setBackdrop(bitmap,source,sx,sy)
                             hasBackdrop = true
                             misses = 0
-                            val period = if(mixer!=null) 48L else if (capsule?.isAdjusting() == true) 48L else 33L
+                            val period = if(mixer!=null) 48L else if (capsule?.isAdjusting() == true) 100L else 40L
                             main.postDelayed(tick,(period-(SystemClock.uptimeMillis()-lastCaptureStart)).coerceAtLeast(1L))
                         } catch (e: Throwable) { Log.e("iOSVolume", "Rendering setup failed", e); close() }
                     }
@@ -642,6 +670,18 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             // Mixer opens only on an explicit hold on the capsule.
         } catch (e: Throwable) { Log.e("iOSVolume", "Handoff failed", e); close() }
     }
+    fun ownsWindow(candidate:Any?):Boolean = committed && !closed && window===candidate
+    fun constrainAttributes(a:WindowManager.LayoutParams) {
+        if(!committed || closed)return
+        val bounds=(dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+        val target=planned()
+        a.gravity=Gravity.TOP or Gravity.LEFT
+        a.x=target.left-bounds.left;a.y=target.top-bounds.top
+        a.width=target.width();a.height=target.height()
+        a.flags=a.flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
+        if(mixer!=null)a.flags=a.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        a.dimAmount=0f;a.setBlurBehindRadius(0);a.windowAnimations=0
+    }
     private fun pinWindow() {
         val w=window ?: return
         val root=decor ?: return
@@ -650,7 +690,6 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         root.translationX=0f; root.translationY=0f; root.scaleX=1f; root.scaleY=1f
         root.alpha=1f
         val now=SystemClock.uptimeMillis()
-        if (now-lastPinnedAt<16L) return
         lastPinnedAt=now
         val bounds=(dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
         val target=planned()
