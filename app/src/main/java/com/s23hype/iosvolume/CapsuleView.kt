@@ -14,7 +14,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shape = RectF()
     private val clip = Path()
-    private val icon = Path()
+    private val speaker = SpeakerGlyph()
     private val loc = IntArray(2)
     private val matrix = Matrix()
     private val glass = LiquidGlassShader.create()
@@ -33,8 +33,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var cyan = false
     private var compactMode = false
     private var presses = 1
-    private var lastPress = 0L
     private var handedOff = false
+    var onExpandedByTouch: (() -> Unit)? = null
     private var shown = 0f
     private var showTarget = 1f
     private var expanded = 0f
@@ -73,7 +73,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun markHandedOff() { handedOff = true }
     fun open() {
         shown = .80f; expanded = .25f; showTarget = 1f; expandTarget = 1f
-        compactMode = false; presses = 1; lastPress = SystemClock.uptimeMillis()
+        compactMode = false; presses = 1
         stretch = 0f; stretchVelocity = 0f; stretchTarget = 0f; stretchUntil = 0L
         start()
     }
@@ -87,14 +87,21 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val next = v.coerceIn(0f,1f)
         val delta = next - target
         target = next; showTarget = 1f
-        val now = SystemClock.uptimeMillis()
-        presses = if (now-lastPress <= 900L) presses+1 else 1
-        lastPress = now
-        if (presses >= 3) compactMode = true
         expandTarget = if (compactMode) 0f else 1f
         val amount = if ((next >= .999f && delta > 0f) || (next <= .001f && delta < 0f)) .96f else (.43f + abs(delta)*1.5f).coerceAtMost(.80f)
         stretchTarget = if (delta > 0f) amount else -amount
         stretchUntil = SystemClock.uptimeMillis() + 145L
+        start()
+    }
+    fun setPressCount(count: Int, direction: Int = 0) {
+        if (dragging || showTarget == 0f) return
+        presses = count.coerceAtLeast(1)
+        if (presses >= 3) compactMode = true
+        expandTarget = if (compactMode) 0f else 1f
+        if (direction != 0) {
+            stretchTarget = direction.coerceIn(-1,1)*.86f
+            stretchUntil = SystemClock.uptimeMillis()+145L
+        }
         start()
     }
     fun isAdjusting(): Boolean = dragging || abs(target-level) > .003f || abs(velocity) > .03f || abs(stretch-stretchTarget) > .025f
@@ -140,8 +147,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val baseH = dp(lerp(110f,166f,t) + 7f*progress*expansion)
         val fromEdge = dp(lerp(5f,43f,t)) - (1f-vis)*dp(5f)
         val centerX = if (rightSide) width-fromEdge else fromEdge
-        val bottom = dp(198f + 2f*max(-elastic,0f)*expansion)
-        val top = bottom-baseH-dp(12f)*max(elastic,0f)*expansion+dp(5f)*max(-elastic,0f)*expansion
+        // Both directions elongate the capsule; downward feedback no longer shortens it.
+        val strength = lerp(.38f,1f,expansion)
+        val up = max(elastic,0f)*dp(17f)*strength
+        val down = max(-elastic,0f)*dp(17f)*strength
+        val bottom = dp(198f)+down
+        val top = dp(198f)-baseH-up
         shape.set(centerX-w*.5f,top,centerX+w*.5f,bottom)
         val h = shape.height()
         val radius = w*.5f
@@ -190,29 +201,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             val inFill=((centerY-fillTop)/dp(18f)+.5f).coerceIn(0f,1f)
             p.color=if (cyan) Color.argb((a*245).toInt(),0,185,215)
                 else Color.argb((a*205).toInt(),lerp(238f,87f,inFill).toInt(),lerp(237f,86f,inFill).toInt(),lerp(229f,84f,inFill).toInt())
-            drawSpeaker(c,centerX,centerY,dp(.72f)*lerp(.83f,1f,expansion),level)
+            speaker.draw(c,centerX,centerY,dp(.95f)*lerp(.85f,1f,expansion),level,p.color)
         }
-    }
-    private fun drawSpeaker(c: Canvas,x: Float,y: Float,s: Float,v: Float) {
-        val saved=c.save(); c.translate(x,y); c.scale(s,s)
-        val right = if (v < .015f) 12f else 11f+8f*((v-.24f)/.18f).coerceIn(0f,1f)+8f*((v-.62f)/.18f).coerceIn(0f,1f)
-        c.translate(-(right-12f)*.5f,0f)
-        icon.reset(); icon.moveTo(-10f,-4f); icon.lineTo(-5f,-4f); icon.lineTo(1f,-9f); icon.quadTo(3f,-10f,3f,-7f); icon.lineTo(3f,7f); icon.quadTo(3f,10f,1f,9f); icon.lineTo(-5f,4f); icon.lineTo(-10f,4f); icon.quadTo(-12f,4f,-12f,2f); icon.lineTo(-12f,-2f); icon.quadTo(-12f,-4f,-10f,-4f); icon.close(); c.drawPath(icon,p)
-        p.style=Paint.Style.STROKE; p.strokeWidth=2.2f; p.strokeCap=Paint.Cap.ROUND
-        if (v<.015f) c.drawLine(-11f,-11f,12f,11f,p) else {
-            val alpha=p.alpha
-            c.drawArc(-1f,-6f,11f,6f,-48f,96f,false,p)
-            p.alpha=(alpha*((v-.24f)/.18f).coerceIn(0f,1f)).toInt()
-            c.drawArc(-4f,-10f,19f,10f,-44f,88f,false,p)
-            p.alpha=(alpha*((v-.62f)/.18f).coerceIn(0f,1f)).toInt()
-            c.drawArc(-7f,-14f,27f,14f,-40f,80f,false,p)
-            p.alpha=alpha
-        }
-        p.style=Paint.Style.FILL; c.restoreToCount(saved)
     }
     fun handle(e: MotionEvent): Boolean {
         when(e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { if (!(shape.contains(e.x,e.y) || (compactMode && e.y >= shape.top-dp(8f) && e.y <= shape.bottom+dp(8f) && abs(e.x-shape.centerX()) <= dp(22f)))) return false; dragging=true; compactMode=false; presses=0; lastPress=SystemClock.uptimeMillis(); removeCallbacks(compact); expandTarget=1f; hasDragged=false; downY=e.y; downLevel=level; start(); return true }
+            MotionEvent.ACTION_DOWN -> { if (!(shape.contains(e.x,e.y) || (compactMode && e.y >= shape.top-dp(8f) && e.y <= shape.bottom+dp(8f) && abs(e.x-shape.centerX()) <= dp(22f)))) return false; dragging=true; compactMode=false; presses=0; onExpandedByTouch?.invoke(); removeCallbacks(compact); expandTarget=1f; hasDragged=false; downY=e.y; downLevel=level; start(); return true }
             MotionEvent.ACTION_MOVE -> if(dragging) {
                 if(abs(e.y-downY)>dp(3f))hasDragged=true
                 if(hasDragged){

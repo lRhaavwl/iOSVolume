@@ -69,6 +69,7 @@ private class PositionPreview(context: Context, val changed:(VolumeSettings)->Un
     private val phone=RectF()
     private val capsule=RectF()
     private val clip=Path()
+    private val speaker=SpeakerGlyph()
     override fun onDraw(c: Canvas) {
         val h=height*.94f; val w=h*.48f
         phone.set(width/2f-w/2f,height*.03f,width/2f+w/2f,height*.03f+h)
@@ -82,7 +83,7 @@ private class PositionPreview(context: Context, val changed:(VolumeSettings)->Un
         clip.reset(); clip.addRoundRect(capsule,barW/2,barW/2,Path.Direction.CW)
         val save=c.save(); c.clipPath(clip); p.color=Color.WHITE; c.drawRect(x,top+barH*.48f,x+barW,top+barH,p); c.restoreToCount(save)
         p.color=if(state.cyan) 0xff00bed7.toInt() else 0xff777777.toInt()
-        c.drawCircle(capsule.centerX(),capsule.bottom-barW*.57f,barW*.12f,p)
+        speaker.draw(c,capsule.centerX(),capsule.bottom-barH*.22f,barW/58f*.95f,.52f,p.color)
     }
     override fun onTouchEvent(e: MotionEvent):Boolean {
         if(e.actionMasked==MotionEvent.ACTION_DOWN || e.actionMasked==MotionEvent.ACTION_MOVE) {

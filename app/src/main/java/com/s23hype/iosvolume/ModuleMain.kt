@@ -57,7 +57,7 @@ class ModuleMain : XposedModule() {
                 result
             }
             hook(changed).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
-                val result = chain.proceed(); guarded { sessions[chain.thisObject as Dialog]?.sync() }; result
+                val result = chain.proceed(); guarded { sessions[chain.thisObject as Dialog]?.sync(chain.args.firstOrNull()) }; result
             }
             hook(dismiss).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
                 guarded {
@@ -70,6 +70,24 @@ class ModuleMain : XposedModule() {
                 val session = sessions[chain.thisObject as Dialog]
                 if (event != null && session?.touch(event) == true) true else chain.proceed()
             }
+            // This optional hook observes AudioManager's FROM_KEY flag, including
+            // repeat callbacks at the volume limits, without intercepting the keys.
+            runCatching {
+                val controller = Class.forName("com.android.systemui.volume.VolumeDialogControllerImpl", false, param.classLoader)
+                val volumeChanged = controller.getDeclaredMethod("onVolumeChangedW", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                hook(volumeChanged).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
+                    val result = chain.proceed()
+                    guarded {
+                        val stream = chain.args.getOrNull(0) as? Int
+                        val flags = chain.args.getOrNull(1) as? Int ?: 0
+                        if (stream == AudioManager.STREAM_MUSIC && flags and 4096 != 0) {
+                            val main = Handler(Looper.getMainLooper())
+                            main.post { guarded { sessions.values.toList().forEach { it.keyPulse() } } }
+                        }
+                    }
+                    result
+                }
+            }.onFailure { Log.w("iOSVolume", "Optional controller key hook unavailable", it) }
             Log.i("iOSVolume", "Samsung volume hooks installed")
         } catch (e: Throwable) { Log.e("iOSVolume", "Unsupported SystemUI; retaining stock panel", e) }
     }
@@ -101,6 +119,25 @@ private class VolumeSession(private val dialog: Dialog) {
     private var startedAt = 0L
     private var oldPadding: IntArray? = null
     private var lastObserved = -1
+    private var pressCount = 1
+    private var lastPressAt = 0L
+    private var lastKeyState: Any? = null
+    private var lastDirection = 0
+    private var fallbackAt = 0L
+    private val fallbackPress = Runnable {
+        if (!closed && !closing && SystemClock.uptimeMillis()-lastPressAt >= 85L) keyPulse()
+    }
+    fun keyPulse() {
+        if (closed || closing || !mediaOnly()) return
+        val now = SystemClock.uptimeMillis()
+        // The controller and Samsung state can report the same physical press.
+        if (now-lastPressAt < 75L) return
+        lastPressAt = now
+        main.removeCallbacks(fallbackPress)
+        pressCount++
+        capsule?.setPressCount(pressCount, lastDirection)
+        Log.d("iOSVolume", "Volume key count: $pressCount")
+    }
     private var settings = VolumeSettings()
     private var settingsReady = false
     private var observerRegistered = false
@@ -173,6 +210,7 @@ private class VolumeSession(private val dialog: Dialog) {
     }
     fun begin() {
         startedAt = SystemClock.uptimeMillis()
+        lastPressAt = startedAt
         runCatching {
             dialog.context.contentResolver.registerContentObserver(VolumeSettings.URI, false, settingsObserver)
             observerRegistered = true
@@ -193,8 +231,14 @@ private class VolumeSession(private val dialog: Dialog) {
             if (SystemClock.uptimeMillis() - startedAt < 650L) main.postDelayed(prepare, 16L)
         } catch (e: Throwable) { Log.e("iOSVolume", "Prepare failed", e); close() }
     }
-    fun sync() {
+    fun sync(state: Any? = null) {
         if (closed || closing) return
+        if (state != null && state !== lastKeyState &&
+            state.call("getStateType")?.toString() == "STATE_KEY_EVENT" &&
+            state.call("isKeyDown") == true) {
+            lastKeyState = state
+            keyPulse()
+        }
         if (!installed) { main.removeCallbacks(prepare); main.post(prepare); return }
         if (!mediaOnly()) { close(); return }
         updateVolume()
@@ -203,8 +247,16 @@ private class VolumeSession(private val dialog: Dialog) {
         try {
             val current = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
             if (current != lastObserved) {
+                val previous = lastObserved
                 lastObserved = current
+                if (previous >= 0) lastDirection = current.compareTo(previous)
                 capsule?.setVolume(current.toFloat() / maxVolume)
+                // Fallback for firmware that does not forward key state / FROM_KEY.
+                // Never count a key callback and its volume change as two presses.
+                if (previous >= 0 && SystemClock.uptimeMillis()-lastPressAt >= 85L) {
+                    main.removeCallbacks(fallbackPress)
+                    main.postDelayed(fallbackPress, 55L)
+                }
             }
         } catch (e: Throwable) { Log.e("iOSVolume", "Volume update", e) }
     }
@@ -212,8 +264,9 @@ private class VolumeSession(private val dialog: Dialog) {
     private fun adjust(value: Float) {
         val level = (value.coerceIn(0f, 1f) * maxVolume + .5f).toInt()
         if (lastObserved != level) {
-            audio.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
             lastObserved = level
+            main.removeCallbacks(fallbackPress)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
         }
     }
     private fun planned(): Rect {
@@ -279,6 +332,10 @@ private class VolumeSession(private val dialog: Dialog) {
         val w = window ?: error("No volume window")
         val v = CapsuleView(dialog.context, volume(), ::adjust, ::close, ::confirmFrame)
         v.setStyle(settings)
+        v.onExpandedByTouch = {
+            pressCount = 0; lastPressAt = SystemClock.uptimeMillis()
+            main.removeCallbacks(fallbackPress)
+        }
         oldAttrs = WindowManager.LayoutParams().apply { copyFrom(w.attributes) }
         oldBackground = root.background
         oldElevation = root.elevation
@@ -305,6 +362,7 @@ private class VolumeSession(private val dialog: Dialog) {
         }
         main.postDelayed(readinessTimeout, 400L)
         v.open()
+        v.setPressCount(pressCount)
         main.post(sampleVolume)
     }
     private fun confirmFrame() {
@@ -370,7 +428,7 @@ private class VolumeSession(private val dialog: Dialog) {
     }
     fun close() {
         if (closed) return
-        closed = true; pending = false; serial++; main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume)
+        closed = true; pending = false; serial++; main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume); main.removeCallbacks(fallbackPress)
         if (observerRegistered) runCatching { dialog.context.contentResolver.unregisterContentObserver(settingsObserver) }
         observerRegistered = false; settingsSerial++
         runCatching { decor?.viewTreeObserver?.removeOnPreDrawListener(hideStock) }
