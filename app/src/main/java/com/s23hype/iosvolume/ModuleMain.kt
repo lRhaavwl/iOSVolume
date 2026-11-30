@@ -34,6 +34,13 @@ class ModuleMain : XposedModule() {
     private var process: String? = null
     private val sessions = WeakHashMap<Dialog, VolumeSession>()
     private val burst = VolumeBurst()
+    private val main = Handler(Looper.getMainLooper())
+    private fun ensureSession(dialog: Dialog): VolumeSession? {
+        val existing = sessions[dialog]
+        if (existing != null && existing.isActive()) return existing
+        existing?.close()
+        return VolumeSession(dialog, burst).also { sessions[dialog] = it; it.begin() }
+    }
     override fun onModuleLoaded(param: ModuleLoadedParam) { process = param.processName }
     override fun onPackageReady(param: PackageReadyParam) {
         if (!param.isFirstPackage || param.packageName != "com.android.systemui" || process != "com.android.systemui") return
@@ -51,11 +58,7 @@ class ModuleMain : XposedModule() {
                 val result = chain.proceed()
                 guarded {
                     val dialog = chain.thisObject as Dialog
-                    val existing = sessions[dialog]
-                    if (existing == null || !existing.isActive()) {
-                        sessions.remove(dialog)?.close()
-                        VolumeSession(dialog, burst).also { sessions[dialog] = it; it.begin() }
-                    }
+                    ensureSession(dialog)
                 }
                 result
             }
@@ -65,7 +68,13 @@ class ModuleMain : XposedModule() {
                 result
             }
             hook(changed).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
-                val result = chain.proceed(); guarded { sessions[chain.thisObject as Dialog]?.sync(chain.args.firstOrNull()) }; result
+                val result = chain.proceed()
+                guarded {
+                    val dialog = chain.thisObject as Dialog
+                    val state = chain.args.firstOrNull()
+                    if (dialog.isShowing) ensureSession(dialog)?.sync(state)
+                }
+                result
             }
             hook(dismiss).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
                 guarded {
@@ -78,6 +87,22 @@ class ModuleMain : XposedModule() {
                 val session = sessions[chain.thisObject as Dialog]
                 if (event != null && session?.touch(event) == true) true else chain.proceed()
             }
+            // The panel observer is distinct from the window observer. On the first
+            // tap its active stream can become valid only after the window callback.
+            runCatching {
+                val panelChanged = panel.getDeclaredMethod("onChanged", Any::class.java)
+                hook(panelChanged).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
+                    val result = chain.proceed()
+                    guarded {
+                        val dialog = chain.thisObject.field("dialog") as? Dialog
+                        val state = chain.args.firstOrNull()
+                        if (dialog != null && dialog.isShowing) {
+                            ensureSession(dialog)?.panelUpdated(state)
+                        }
+                    }
+                    result
+                }
+            }.onFailure { Log.w("iOSVolume", "Panel state hook unavailable", it) }
             // This optional hook observes AudioManager's FROM_KEY flag, including
             // repeat callbacks at the volume limits, without intercepting the keys.
             runCatching {
@@ -122,6 +147,8 @@ private class VolumeBurst {
 private class VolumeSession(private val dialog: Dialog, private val burst: VolumeBurst) {
     companion object {
         private val worker by lazy { Handler(HandlerThread("iOSVolumeCapture").apply { start() }.looper) }
+        private val settingsWorker by lazy { Handler(HandlerThread("iOSVolumeSettings").apply { start() }.looper) }
+        @Volatile private var cachedSettings = VolumeSettings()
     }
     private val main = Handler(Looper.getMainLooper())
     private val window = dialog.window
@@ -162,8 +189,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         capsule?.setPressCount(pressCount, lastDirection)
         Log.d("iOSVolume", "Volume key count: $pressCount")
     }
-    private var settings = VolumeSettings()
-    private var settingsReady = false
+    private var settings = cachedSettings
+    private var latestState: Any? = null
+    private var firstDrawRoot: View? = null
+    private val firstDraw = ViewTreeObserver.OnPreDrawListener {
+        if (!closed && !installed) { main.removeCallbacks(prepare); main.post(prepare) }
+        true
+    }
     private var observerRegistered = false
     private var settingsSerial = 0
     private val settingsObserver = object : ContentObserver(main) {
@@ -172,12 +204,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun loadSettings() {
         if (closed) return
         val id = ++settingsSerial
-        worker.post {
+        settingsWorker.post {
             val next = VolumeSettings.read(dialog.context)
+            cachedSettings = next
             main.post {
                 if (closed || id != settingsSerial) return@post
                 val moved = next.right != settings.right || next.height != settings.height
-                settings = next; settingsReady = true
+                settings = next
                 if (installed) {
                     capsule?.setStyle(settings)
                     if (moved) reposition()
@@ -226,9 +259,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun px(v: Float) = (density * v + .5f).toInt()
     private fun mediaOnly(): Boolean {
         val panel = dialog.field("panelView") ?: return false
-        val active = panel.field("activeStream") as? Int ?: return false
-        val state = panel.field("panelState")
-        if (state == null || active != AudioManager.STREAM_MUSIC || keyguard.isKeyguardLocked) return false
+        val state = latestState ?: panel.field("panelState") ?: return false
+        val active = (state.call("getActiveStream") as? Int)?.takeIf { it >= 0 }
+            ?: (panel.field("activeStream") as? Int) ?: return false
+        if (active != AudioManager.STREAM_MUSIC || keyguard.isKeyguardLocked) return false
         if (state.call("isExpanded") == true || state.call("isDualAudio") == true || panel.field("isDualViewEnabled") == true || panel.field("isLockscreen") == true) return false
         return dialog.context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
     }
@@ -241,24 +275,40 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             observerRegistered = true
         }
         loadSettings()
+        // Start using cached preferences; no provider IPC or capture is required
+        // before the first frame. Watch the initial native layout independently.
+        firstDrawRoot = window?.decorView
+        runCatching { firstDrawRoot?.viewTreeObserver?.addOnPreDrawListener(firstDraw) }
         main.post(prepare)
+    }
+    private fun stopWatchingFirstDraw() {
+        runCatching { firstDrawRoot?.viewTreeObserver?.removeOnPreDrawListener(firstDraw) }
+        firstDrawRoot = null
+    }
+    fun panelUpdated(state: Any?) {
+        if (closed || closing) return
+        if (state != null) latestState = state
+        if (!installed) { main.removeCallbacks(prepare); main.post(prepare) }
+        else if (mediaOnly()) updateVolume()
     }
     private fun preparePanel() {
         if (closed || installed) return
-        if (!settingsReady && SystemClock.uptimeMillis()-startedAt < 180L) { main.postDelayed(prepare, 16L); return }
         try {
             val root = window?.decorView as? FrameLayout
-            if (dialog.isShowing && mediaOnly() && root != null && root.isAttachedToWindow && root.width > 0 && root.height > 0) {
-                Log.d("iOSVolume", "Preparing capsule immediately")
+            if (dialog.isShowing && mediaOnly() && root != null && root.isAttachedToWindow) {
+                Log.i("iOSVolume", "First press: installing capsule after ${SystemClock.uptimeMillis()-startedAt}ms")
+                stopWatchingFirstDraw()
                 install(root)
                 return
             }
-            if (SystemClock.uptimeMillis() - startedAt < 650L) main.postDelayed(prepare, 16L)
+            if (SystemClock.uptimeMillis() - startedAt < 1000L) main.postDelayed(prepare, 16L)
+            else stopWatchingFirstDraw()
         } catch (e: Throwable) { Log.e("iOSVolume", "Prepare failed", e); close() }
     }
     fun isActive(): Boolean = !closed && !closing
     fun sync(state: Any? = null) {
         if (closed || closing) return
+        if (state != null) latestState = state
         if (state != null && state !== lastKeyState &&
             state.call("getStateType")?.toString() == "STATE_KEY_EVENT" &&
             state.call("isKeyDown") == true) {
@@ -266,7 +316,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             keyPulse()
         }
         if (!installed) { main.removeCallbacks(prepare); main.post(prepare); return }
-        if (!mediaOnly()) { close(); return }
+        if (!mediaOnly()) {
+            // During initial layout a transient stale state must not kill the first press.
+            if (committed) close()
+            return
+        }
         updateVolume()
     }
     private fun updateVolume() {
@@ -356,7 +410,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun install(root: FrameLayout) {
         val w = window ?: error("No volume window")
-        val v = CapsuleView(dialog.context, volume(), ::adjust, ::close, ::confirmFrame)
+        val initialVolume = volume()
+        lastObserved = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val v = CapsuleView(dialog.context, initialVolume, ::adjust, ::close, ::confirmFrame)
         v.setStyle(settings)
         v.onExpandedByTouch = {
             pressCount = 0; burst.reset(); lastPressAt = SystemClock.uptimeMillis()
@@ -373,7 +429,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         oldPadding = intArrayOf(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom)
         decor = root
         installed = true
-        root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
         capsule = v
         // Do not hide any native children until a visible glass frame is confirmed.
         w.attributes = WindowManager.LayoutParams().apply {
@@ -386,7 +442,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             flags = flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
             setBlurBehindRadius(0)
         }
-        main.postDelayed(readinessTimeout, 400L)
+        main.postDelayed(readinessTimeout, 650L)
         v.open(pressCount >= 3)
         v.setPressCount(pressCount)
         main.post(sampleVolume)
@@ -397,13 +453,15 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val v = capsule ?: return
         val visible = Rect()
         if (!dialog.isShowing || !mediaOnly() || !v.isShown || !v.getGlobalVisibleRect(visible)
-            || visible.width() < px(76f) || visible.height() < px(205f)
-            || root.alpha < .50f || root.width < px(76f) || root.height < px(205f)) return
+            || visible.width() < px(65f) || visible.height() < px(190f)
+            || root.alpha < .12f || root.width < px(76f) || root.height < px(205f)) return
         // If Samsung moved or resized the dialog again, abort instead of hiding its UI.
         val screen = IntArray(2); root.getLocationOnScreen(screen)
         val target = planned()
-        if (kotlin.math.abs(screen[0] - target.left) > px(24f) ||
-            kotlin.math.abs(screen[1] - target.top) > px(48f)) return
+        // SystemUI can apply a temporary entrance translation; the native window
+        // layout must be correct, but its animation need not have settled.
+        if (kotlin.math.abs(screen[0] - target.left) > px(55f) ||
+            kotlin.math.abs(screen[1] - target.top) > px(72f)) return
         try {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             if (oldBlurRadius != null) window?.setBackgroundBlurRadius(0)
@@ -455,6 +513,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     fun close() {
         if (closed) return
         closed = true; pending = false; serial++; main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume); main.removeCallbacks(fallbackPress)
+        stopWatchingFirstDraw()
         if (observerRegistered) runCatching { dialog.context.contentResolver.unregisterContentObserver(settingsObserver) }
         observerRegistered = false; settingsSerial++
         runCatching { decor?.viewTreeObserver?.removeOnPreDrawListener(hideStock) }

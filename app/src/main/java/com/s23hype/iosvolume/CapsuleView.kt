@@ -78,7 +78,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun clearBackdrop() { frame = null; backgroundShader = null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
     fun open(startCompact: Boolean = false) {
-        shown = .80f; expanded = if (startCompact) 0f else .25f; showTarget = 1f
+        shown = .92f; expanded = if (startCompact) 0f else .55f; showTarget = 1f
         compactMode = startCompact; presses = if (startCompact) 3 else 1
         expandTarget = if (startCompact) 0f else 1f
         stretch = 0f; stretchVelocity = 0f; stretchTarget = 0f; stretchUntil = 0L
@@ -149,7 +149,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (broken) return
-        try { drawCapsule(canvas); if (!handedOff && !readyPosted && shown >= .32f && width >= dp(76f) && height >= dp(205f)) { readyPosted = true; post { frameReady(); readyPosted = false } } } catch (e: Throwable) { broken = true; android.util.Log.e("iOSVolume", "Glass shader failed", e); post { failure() } }
+        try { drawCapsule(canvas); if (!handedOff && !readyPosted && shown >= .32f && width >= dp(65f) && height >= dp(190f)) { readyPosted = true; post { frameReady(); readyPosted = false } } } catch (e: Throwable) { broken = true; android.util.Log.e("iOSVolume", "Glass shader failed", e); post { failure() } }
     }
     private fun drawCapsule(c: Canvas) {
         check(c.isHardwareAccelerated)
