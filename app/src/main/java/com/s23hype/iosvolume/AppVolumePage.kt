@@ -203,9 +203,13 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
             rect.inset(dp(1.4f)*abs(elastic),0f)
             val rad=rect.width()/2
             val save=c.save();clip.reset();clip.addRoundRect(rect,rad,rad,Path.Direction.CW);c.clipPath(clip)
-            if(drawOpticalTrack?.invoke(c,p,rect,rad,rowAlpha,i)!=true)
-                GlassMaterial.track(c,p,rect,rad,materialTheme,rowAlpha,host.resources.displayMetrics.density)
             val fill=row.liquid.make(rect,row.level,motion)
+            if(row.level<.999f){
+                val empty=c.save();c.clipOutPath(fill)
+                if(drawOpticalTrack?.invoke(c,p,rect,rad,rowAlpha,i)!=true)
+                    GlassMaterial.track(c,p,rect,rad,materialTheme,rowAlpha,host.resources.displayMetrics.density)
+                c.restoreToCount(empty)
+            }
             p.color=Color.argb(rowAlpha,250,250,248);c.drawPath(fill,p);row.liquid.particles(c,rect,row.level,motion,appear)
             val size=min(dp(30f),rect.width()*.58f);val cy=rect.bottom-rect.width()*.48f
             iconRect.set(rect.centerX()-size/2,cy-size/2,rect.centerX()+size/2,cy+size/2)

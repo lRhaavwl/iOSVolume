@@ -671,7 +671,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(stableSurface){
             serial++;pending=false;main.removeCallbacks(tick);main.removeCallbacks(mixerTimeout)
             if(compact){old.open(true);old.setVolume(volume())}else old.resumeFromMixer(volume())
-            lastBlurFrame?.let{old.setBackdrop(it,lastGlassCrop,lastGlassX,lastGlassY,lastGlassFrame)}
+            lastGlassFrame?.let{old.setBackdrop(lastBlurFrame,lastGlassCrop,lastGlassX,lastGlassY,it)}
             old.visibility=View.VISIBLE
             view.dispose();root.removeView(view)
             mixer=null;mixerClosing=false;ignoreOpeningTouch=false;mixerDeadline=0L;mixerOriginalFlags=null
@@ -718,7 +718,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     mixer=null;restoringCapsule=false;mixerClosing=false;mixerDeadline=0L;mixerOriginalFlags=null
                     mixerGraceUntil=SystemClock.uptimeMillis()+2000L
                     if(compact){old.open(true);old.setVolume(volume())}else old.resumeFromMixer(volume())
-                    lastBlurFrame?.let{old.setBackdrop(it,lastGlassCrop,lastGlassX,lastGlassY,lastGlassFrame)}
+                    lastGlassFrame?.let{old.setBackdrop(lastBlurFrame,lastGlassCrop,lastGlassX,lastGlassY,it)}
                     old.visibility=View.VISIBLE
                     resetCapture()
                     if(scheduleDismiss){ownDismissAfterMixer=true;refreshPostMixerDismiss()}
@@ -944,8 +944,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             val sx=bitmap.width.toFloat()/source.width(); val sy=bitmap.height.toFloat()/source.height()
                             lastGlassFrame=bitmap;lastBlurFrame=blurred;lastGlassCrop=Rect(source);lastGlassX=sx;lastGlassY=sy
                             val mv=mixer
-                            if(mv!=null) { if(blurred!=null)mv.setBackdrop(bitmap,source,sx,sy,blurred) }
-                            else if(blurred!=null)capsule?.setBackdrop(blurred,source,sx,sy,bitmap)
+                            // A failed blur pass must not silently freeze the sharp optical frame.
+                            if(mv!=null) mv.setBackdrop(bitmap,source,sx,sy,blurred)
+                            else capsule?.setBackdrop(blurred,source,sx,sy,bitmap)
                             hasBackdrop = true
                             misses = 0
                             recordBackdrop()

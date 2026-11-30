@@ -169,7 +169,8 @@ internal class GlassMixerView(
     private var appEnabled=appSettings.appVolume
     private val appPage=AppVolumePage(this,audio,activity,right).apply{configure(appSettings.appVolume,appSettings.appPackages,appSettings.motion,appSettings.sliderTheme)
         drawOpticalTrack={canvas,paint,rect,rad,alpha,index->
-            materialTheme==2 && appLenses[index].draw(canvas,paint,rect,rad,backdrop ?: blurredBackdrop,alpha,0x242b3442,volumeOptics=true,heavy=heavyGlass)
+            drawSliderMaterial(canvas,paint,rect,rad,alpha,appLenses[index])
+            true
         }}
     private var appsOpen=false
     private var pageBlend=0f
@@ -265,7 +266,11 @@ internal class GlassMixerView(
         backdrop=BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }
         blurredBackdrop=blurred?.let{BitmapShader(it,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply{setFilterMode(BitmapShader.FILTER_MODE_LINEAR)}}
         crop.set(rect); sx=x; sy=y; shaderDirty=true
+        updateBackdropMatrix()
+        // The hardware backdrop layer and dispatchDraw have independent display lists.
+        // Refresh both when a new capture arrives, even when no volume changes.
         glassSurface.postInvalidateOnAnimation()
+        postInvalidateOnAnimation()
     }
     fun open() { animateTo(1f,620L,true,null) }
     fun closeAnimated(done:()->Unit) { active=-1;if(appsOpen)switchPage(false); animateTo(0f,520L,false,done) }
@@ -324,8 +329,21 @@ internal class GlassMixerView(
                 if(blend>.001f)drawPanelMaterial(c,r,rad,backgroundTheme,(opacity*blend).toInt(),materialLens)
             }else drawPanelMaterial(c,r,rad,backgroundTheme,opacity,materialLens)
         }else{
-            if(materialTheme!=2 || index !in 1..4 || !trackLenses[index-1].draw(c,p,r,rad,backdrop ?: blurredBackdrop,opacity,0x242b3442,volumeOptics=true,heavy=heavyGlass))
-                GlassMaterial.track(c,p,r,rad,materialTheme,opacity,d)
+            drawSliderMaterial(c,p,r,rad,opacity,trackLenses.getOrNull(index-1))
+        }
+    }
+    private fun drawSliderMaterial(c:Canvas,paint:Paint,r:RectF,rad:Float,opacity:Int,lens:LiquidMaterial?){
+        val alpha=opacity.coerceIn(0,255)
+        if(alpha==0 || r.isEmpty)return
+        val optical=materialTheme==2 && lens?.draw(c,paint,r,rad,backdrop ?: blurredBackdrop,alpha,0x242b3442,volumeOptics=true,heavy=heavyGlass)==true
+        if(!optical){
+            // Every non-refractive track samples the real live blur, not the
+            // already-rendered parent background or a clear translucent tint.
+            GlassMaterial.surface(c,paint,r,rad,blurredBackdrop,materialTheme,alpha,1f)
+            if(materialTheme==1){
+                paint.color=Color.argb((alpha*.12f).toInt(),230,238,250)
+                c.drawRoundRect(r,rad,rad,paint)
+            }
         }
     }
     private fun drawPanelMaterial(c:Canvas,r:RectF,rad:Float,theme:Int,opacity:Int,lens:LiquidMaterial){
@@ -342,16 +360,17 @@ internal class GlassMixerView(
             mix(source.right,box.right,t),mix(source.bottom,box.bottom,t))
         corner=mix(source.width()*.5f,dp(29f),t).coerceAtMost(min(drawBox.width(),drawBox.height())*.5f)
     }
+    private fun updateBackdropMatrix(){
+        if(backdrop==null && blurredBackdrop==null)return
+        getLocationOnScreen(loc)
+        matrix.setScale(1f/sx,1f/sy)
+        matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
+        backdrop?.setLocalMatrix(matrix);blurredBackdrop?.setLocalMatrix(matrix)
+    }
     private fun drawBackdrop(c:Canvas) {
         if(disposed || width<dp(120f) || height<dp(200f))return
         prepareGeometry()
-        if(blurredBackdrop!=null) {
-            getLocationOnScreen(loc)
-            matrix.setScale(1f/sx,1f/sy)
-            matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
-            backdrop?.setLocalMatrix(matrix);blurredBackdrop?.setLocalMatrix(matrix)
-            shaderDirty=true
-        }
+        updateBackdropMatrix()
         val a=progress.coerceIn(0f,1f)
         glass(c,drawBox,corner,0,Color.argb(175,25,26,33),255)
         shaderDirty=false
@@ -360,6 +379,7 @@ internal class GlassMixerView(
         super.dispatchDraw(c)
         if(disposed || width<dp(120f) || height<dp(200f)) return
         prepareGeometry()
+        updateBackdropMatrix()
         val a=progress.coerceIn(0f,1f)
         val transform=c.save()
         val outer=c.save()
@@ -428,7 +448,8 @@ internal class GlassMixerView(
                 drawIcon(c,4,r.left+dp(17f),r.centerY(),Color.argb(alpha,240,240,243),.95f)
                 text.textAlign=Paint.Align.LEFT;text.textSize=dp(12f);text.color=Color.argb(alpha,245,245,247)
                 c.drawText("System",tr.left,r.top+dp(18f),text)
-                p.color=Color.argb((appear*95).toInt(),22,26,36);c.drawRoundRect(tr,tr.height()/2,tr.height()/2,p)
+                drawSliderMaterial(c,p,tr,tr.height()/2,alpha,null)
+                GlassMaterial.edge(c,p,tr,tr.height()/2,materialTheme,alpha,d)
                 val clipped=c.save();path.reset();path.addRoundRect(tr,tr.height()/2,tr.height()/2,Path.Direction.CW);c.clipPath(path)
                 p.color=Color.argb(alpha,250,250,248);c.drawRect(tr.left,tr.top,tr.left+tr.width()*f,tr.bottom,p)
                 c.restoreToCount(clipped)

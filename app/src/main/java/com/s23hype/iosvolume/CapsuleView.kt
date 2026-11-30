@@ -120,9 +120,9 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     }
     private fun dp(v: Float) = v * d
     private fun lerp(a: Float,b: Float,t: Float) = a + (b-a)*t
-    fun setBackdrop(bitmap: Bitmap, rect: Rect, sampleScale: Float, sampleScaleY: Float,raw:Bitmap?=null) {
+    fun setBackdrop(bitmap: Bitmap?, rect: Rect, sampleScale: Float, sampleScaleY: Float,raw:Bitmap?=null) {
         frame = bitmap; crop = Rect(rect); scale = sampleScale; scaleY = sampleScaleY
-        backgroundShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }
+        backgroundShader = bitmap?.let{BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }}
         rawShader=raw?.let{BitmapShader(it,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply{setFilterMode(BitmapShader.FILTER_MODE_LINEAR)}}
         backdropDirty = true
         invalidate()
@@ -298,14 +298,14 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         // Do not run the costly refraction shader under the opaque white fill.
         c.clipOutPath(fillPath)
         p.style=Paint.Style.FILL
-        if(shader!=null){
+        if(shader!=null || rawShader!=null){
             val oldX=loc[0];val oldY=loc[1]
             getLocationOnScreen(loc)
             if(oldX!=loc[0] || oldY!=loc[1])backdropDirty=true
             if(backdropDirty){
                 matrix.setScale(1f/scale,1f/scaleY)
                 matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
-                shader.setLocalMatrix(matrix);rawShader?.setLocalMatrix(matrix);backdropDirty=false
+                shader?.setLocalMatrix(matrix);rawShader?.setLocalMatrix(matrix);backdropDirty=false
             }
         }
         val opacity=(vis*255).toInt()
