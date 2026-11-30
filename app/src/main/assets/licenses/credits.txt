@@ -1,0 +1,7 @@
+iOSVolume by s23_hype
+
+Includes modified GlassLayer 1.4.0 by drdisagree (GPLv3; revision bd2e7ceeace2ecf05703bf847901eecbf8b96ff5) and AndroidLiquidGlass by Kyant (Apache 2.0). Original licenses and attribution retained.
+
+Source: https://github.com/muneebranjha10/iOSVolume
+
+No warranty. See the included license texts.
