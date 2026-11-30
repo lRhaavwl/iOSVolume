@@ -37,7 +37,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var readyPosted = false
     private var rightSide = false
     private var cyan = false
-    private var compactMode = true
+    private var compactMode = false
     private var presses = 1
     private var handedOff = false
     var onExpandedByTouch: (() -> Unit)? = null
@@ -93,10 +93,10 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     }
     fun clearBackdrop() { frame = null; backgroundShader = null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
-    fun open(startCompact: Boolean = true) {
+    fun open(startCompact: Boolean = false) {
         shown = .78f; expanded = if (startCompact) 0f else .80f; showTarget = 1f
         shapeVelocity=0f; showVelocity=0f; removeCallbacks(compact)
-        if(!startCompact) scheduleCompact(2000L)
+        
         compactMode = startCompact; presses = if (startCompact) 2 else 1
         expandTarget = if (startCompact) 0f else 1f
         stretch = 0f; stretchVelocity = 0f; stretchTarget = 0f; stretchUntil = 0L
@@ -120,7 +120,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val next = v.coerceIn(0f,1f)
         val delta = next - target
         target = next; showTarget = 1f
-        if(!compactMode) scheduleCompact(2000L)
+        
         expandTarget = if (compactMode) 0f else 1f
         val amount = if ((next >= .999f && delta > 0f) || (next <= .001f && delta < 0f)) .96f else (.43f + abs(delta)*1.5f).coerceAtMost(.80f)
         stretchTarget = if (delta > 0f) amount else -amount
@@ -130,9 +130,9 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun setPressCount(count: Int, direction: Int = 0) {
         if (dragging || showTarget == 0f) return
         presses = count.coerceAtLeast(1)
-        // Hardware keys only change level; expansion is touch-driven.
+        if (count >= 2) compactMode = true
         expandTarget = if (compactMode) 0f else 1f
-        if(!compactMode) scheduleCompact(2000L)
+        
         if (direction != 0 || count > 1) pulseEdge()
         if (direction != 0) {
             stretchTarget = direction.coerceIn(-1,1)*.86f
@@ -302,7 +302,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                 if(longFired) { longFired=false; return true }
                 if(dragging) {
                     dragging=false; stretchTarget=0f; stretchUntil=0L; start()
-                    scheduleCompact(2000L)
+                    
                     if(!hasDragged && e.actionMasked==MotionEvent.ACTION_UP) performClick()
                     return true
                 }

@@ -39,6 +39,50 @@ internal class GlassMixerView(
     private val modeValues=intArrayOf(AudioManager.RINGER_MODE_NORMAL,AudioManager.RINGER_MODE_VIBRATE,AudioManager.RINGER_MODE_SILENT)
     private val modeNames=arrayOf("Sound","Vibrate","Silent")
     private var modePress=-1
+    private var modePosition=0f
+    private var modeTarget=0f
+    private var modeVelocity=0f
+    private var modeAnimating=false
+    private var modeInitialized=false
+    private var modeDragging=false
+    private var modeDownX=0f
+    private var modeDownY=0f
+    private var modeFrame=0L
+    private val modeStep=object:Runnable {
+        override fun run() {
+            if(disposed){modeAnimating=false;return}
+            val now=System.nanoTime()
+            val elapsed=if(modeFrame==0L) 1f/120f else ((now-modeFrame)/1e9f).coerceIn(.001f,.06f)
+            modeFrame=now
+            val steps=ceil(elapsed*120f).toInt().coerceIn(1,8)
+            val dt=elapsed/steps
+            repeat(steps) {
+                modeVelocity += ((modeTarget-modePosition)*470f-modeVelocity*36f)*dt
+                modePosition += modeVelocity*dt
+            }
+            if(abs(modeTarget-modePosition)<.002f && abs(modeVelocity)<.02f) {
+                modePosition=modeTarget;modeVelocity=0f;modeAnimating=false
+            }
+            postInvalidateOnAnimation()
+            if(modeAnimating)postOnAnimation(this)
+        }
+    }
+    private fun moveSelection(index:Int, immediate:Boolean=false) {
+        modeTarget=index.coerceIn(0,2).toFloat()
+        if(immediate) {
+            removeCallbacks(modeStep);modePosition=modeTarget;modeVelocity=0f;modeAnimating=false
+            invalidate()
+        } else if(!modeAnimating) {
+            modeAnimating=true;modeFrame=0L;postOnAnimation(modeStep)
+        }
+    }
+    private fun selectMode(index:Int) {
+        if(index !in modeValues.indices)return
+        try { audio.ringerMode=modeValues[index] }
+        catch(e:Throwable){android.util.Log.w("iOSVolume","Sound mode rejected",e)}
+        refreshLevels(true)
+        moveSelection(modeValues.indexOf(ringerMode).coerceAtLeast(0))
+    }
     private val borderColors=intArrayOf(0x88ffffff.toInt(),0x22777780,0x55444450,0x77ffffff)
     private val borderStops=floatArrayOf(0f,.24f,.76f,1f)
     private val drawn=FloatArray(streams.size)
@@ -96,6 +140,12 @@ internal class GlassMixerView(
         var dirty=false
         val mode=runCatching { audio.ringerMode }.getOrDefault(ringerMode)
         if(mode!=ringerMode){ringerMode=mode;dirty=true}
+        if(!modeInitialized) {
+            moveSelection(modeValues.indexOf(ringerMode).coerceAtLeast(0),true);modeInitialized=true
+        } else if(!modeDragging) {
+            val selected=modeValues.indexOf(ringerMode).coerceAtLeast(0)
+            if(abs(modeTarget-selected)>.001f)moveSelection(selected)
+        }
         for(i in streams.indices) {
             if(i==active) continue
             val n=runCatching { audio.getStreamVolume(streams[i]) }.getOrDefault((levels[i]*maxima[i]).roundToInt()).toFloat()/maxima[i]
@@ -126,7 +176,7 @@ internal class GlassMixerView(
     }
     fun dispose() {
         disposed=true; animator?.removeAllListeners(); animator?.cancel(); animator=null
-        removeCallbacks(levelStep); levelAnimating=false; backdrop=null
+        removeCallbacks(levelStep); removeCallbacks(modeStep); levelAnimating=false; modeAnimating=false; backdrop=null
     }
     private fun layout() {
         val pad=dp(7f)
@@ -137,8 +187,8 @@ internal class GlassMixerView(
         val right=box.right-inner
         val top=box.top+inner
         val bottom=box.bottom-inner
-        val modeH=dp(45f)
-        val systemH=dp(48f)
+        val modeH=dp(53f)
+        val systemH=dp(42f)
         val sliderBottom=bottom-modeH-systemH-gap*2
         val w=(right-left-gap*3)/4f
         for(i in 0..3) {
@@ -147,11 +197,11 @@ internal class GlassMixerView(
             tracks[i].set(rows[i])
         }
         rows[4].set(left,sliderBottom+gap,right,sliderBottom+gap+systemH)
-        tracks[4].set(left+dp(41f),rows[4].top+dp(25f),right-dp(12f),rows[4].bottom-dp(9f))
+        tracks[4].set(left+dp(39f),rows[4].top+dp(23f),right-dp(4f),rows[4].bottom-dp(4f))
         modeRow.set(left,rows[4].bottom+gap,right,bottom)
-        val cellW=(modeRow.width()-dp(6f)*2)/3
+        val cellW=modeRow.width()/3f
         for(i in 0..2) {
-            val x=modeRow.left+i*(cellW+dp(6f))
+            val x=modeRow.left+i*cellW
             modeCells[i].set(x,modeRow.top,x+cellW,modeRow.bottom)
         }
     }
@@ -175,7 +225,7 @@ internal class GlassMixerView(
             c.drawRoundRect(r,rad,rad,p)
         }
         // Neutral smoke layer: keeps real refraction visible without duplicated text.
-        p.color=Color.argb((opacity*(if(index==0) .56f else .34f)).toInt(),15,16,21)
+        p.color=Color.argb((opacity*(if(index==0) .72f else .30f)).toInt(),15,16,21)
         c.drawRoundRect(r,rad,rad,p)
         p.style=Paint.Style.STROKE; p.strokeWidth=dp(if(index==0) .8f else .55f)
         p.color=Color.WHITE; p.shader=LinearGradient(r.left,r.top,r.right,r.bottom,borderColors,borderStops,Shader.TileMode.CLAMP); p.alpha=opacity
@@ -210,7 +260,7 @@ internal class GlassMixerView(
             val f=drawn[i].coerceIn(0f,1f)
             val alpha=(appear*255).toInt()
             if(i<4) {
-                val rad=r.width()*.39f
+                val rad=r.width()*.5f
                 // Same capsule treatment as the original volume panel: clear lens,
                 // straight fill boundary, rounded ends and a bottom anchored symbol.
                 val fillTop=r.bottom-r.height()*f
@@ -224,7 +274,7 @@ internal class GlassMixerView(
                 c.restoreToCount(clipped)
                 p.style=Paint.Style.STROKE;p.strokeWidth=dp(.6f);p.color=Color.argb((appear*75).toInt(),225,225,230)
                 c.drawRoundRect(r,rad,rad,p);p.style=Paint.Style.FILL
-                val iy=r.bottom-dp(21f)
+                val iy=r.bottom-r.width()*.49f
                 // Draw the symbol in both clipped regions for correct contrast at any volume.
                 val save=c.save();path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
                 val top=c.save();c.clipRect(r.left,r.top,r.right,fillTop)
@@ -234,8 +284,8 @@ internal class GlassMixerView(
                 drawIcon(c,i,r.centerX(),iy,Color.argb(alpha,72,72,77))
                 c.restoreToCount(low);c.restoreToCount(save)
             } else {
-                glass(c,r,dp(17f),i+1,Color.argb(100,33,34,40),alpha)
-                drawIcon(c,4,r.left+dp(21f),r.centerY(),Color.argb(alpha,240,240,243))
+                // No separate card around System; the icon, label and track sit on the parent glass.
+                drawIcon(c,4,r.left+dp(17f),r.centerY(),Color.argb(alpha,240,240,243),.95f)
                 text.textAlign=Paint.Align.LEFT;text.textSize=dp(12f);text.color=Color.argb(alpha,245,245,247)
                 c.drawText("System",tr.left,r.top+dp(18f),text)
                 p.color=Color.argb((appear*140).toInt(),10,10,14);c.drawRoundRect(tr,tr.height()/2,tr.height()/2,p)
@@ -244,15 +294,27 @@ internal class GlassMixerView(
                 c.restoreToCount(clipped)
             }
         }
+        // One moving circular selection; no separate tiles and no visible slider track.
+        val selectX=modeCells[0].centerX()+modePosition.coerceIn(-.06f,2.06f)*modeCells[0].width()+animationOffset
+        val iconY=modeRow.top+dp(17f)
+        val circleR=dp(16f).coerceAtMost(modeCells[0].width()*.37f)
+        p.style=Paint.Style.FILL; p.shader=null
+        p.color=Color.argb((a*236).toInt(),248,248,250)
+        c.drawCircle(selectX,iconY,circleR,p)
+        p.style=Paint.Style.STROKE;p.strokeWidth=dp(.65f);p.color=Color.argb((a*100).toInt(),255,255,255)
+        c.drawCircle(selectX,iconY,circleR,p);p.style=Paint.Style.FILL
         for(i in modeCells.indices) {
-            modeDraw.set(modeCells[i]);modeDraw.offset(animationOffset,0f)
-            val selected=ringerMode==modeValues[i]
-            p.color=if(selected) Color.argb((a*230).toInt(),238,239,244) else Color.argb((a*100).toInt(),10,12,18)
-            c.drawRoundRect(modeDraw,dp(14f),dp(14f),p)
-            val ink=if(selected) Color.argb((a*255).toInt(),38,39,44) else Color.argb((a*235).toInt(),246,246,250)
-            drawIcon(c,5+i,modeDraw.centerX(),modeDraw.top+dp(12f),ink,.65f)
-            text.textAlign=Paint.Align.CENTER;text.textSize=dp(10f);text.color=ink
-            c.drawText(modeNames[i],modeDraw.centerX(),modeDraw.bottom-dp(7f),text)
+            val x=modeCells[i].centerX()+animationOffset
+            // Draw both contrast colors, clipped to the actual moving highlight.
+            val light=Color.argb((a*245).toInt(),246,246,250)
+            val dark=Color.argb((a*255).toInt(),38,39,44)
+            drawIcon(c,5+i,x,iconY,light,.84f)
+            val saved=c.save()
+            path.reset();path.addCircle(selectX,iconY,circleR,Path.Direction.CW);c.clipPath(path)
+            drawIcon(c,5+i,x,iconY,dark,.84f);c.restoreToCount(saved)
+            text.textAlign=Paint.Align.CENTER;text.textSize=dp(11f)
+            text.color=Color.argb((a*(if(ringerMode==modeValues[i]) 255 else 190)).toInt(),248,248,250)
+            c.drawText(modeNames[i],x,modeRow.bottom-dp(4f),text)
         }
         c.restoreToCount(outer)
         shaderDirty=false
@@ -319,15 +381,24 @@ internal class GlassMixerView(
                 if(!box.contains(x,e.y)){close();return}
                 lastWritten=-1
                 modePress=modeCells.indexOfFirst{it.contains(x,e.y)}
-                active=rows.indexOfFirst{it.contains(x,e.y)}
+                modeDownX=x;modeDownY=e.y;modeDragging=false
+                active=if(modePress>=0) -1 else rows.indexOfFirst{it.contains(x,e.y)}
                 if(active>=0)adjust(x,e.y)
             }
-            MotionEvent.ACTION_MOVE -> if(active>=0)adjust(x,e.y)
-            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {
-                if(e.actionMasked==MotionEvent.ACTION_UP && modePress in modeValues.indices && modeCells[modePress].contains(x,e.y)) {
-                    try { audio.ringerMode=modeValues[modePress] } catch(e:Throwable){ android.util.Log.w("iOSVolume","Sound mode rejected",e) }
+            MotionEvent.ACTION_MOVE -> {
+                if(active>=0)adjust(x,e.y)
+                else if(modePress>=0) {
+                    if(abs(x-modeDownX)>dp(5f))modeDragging=true
+                    if(modeDragging)moveSelection(((x-modeRow.left)/modeCells[0].width()).toInt().coerceIn(0,2))
                 }
-                active=-1;modePress=-1;lastWritten=-1;refreshLevels(true)
+            }
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {
+                val selected=if(modePress>=0 && e.actionMasked==MotionEvent.ACTION_UP &&
+                    e.y>=modeRow.top-dp(16f) && e.y<=modeRow.bottom+dp(16f))
+                    ((x-modeRow.left)/modeCells[0].width()).toInt().coerceIn(0,2) else -1
+                active=-1;modePress=-1;modeDragging=false;lastWritten=-1
+                if(selected>=0) selectMode(selected)
+                else {refreshLevels(true);moveSelection(modeValues.indexOf(ringerMode).coerceAtLeast(0))}
             }
         }
     }
