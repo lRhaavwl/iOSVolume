@@ -18,7 +18,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private val fillBounds=RectF()
     private val liquid = LiquidFill()
     private var motionStyle=1
-    private var materialTheme=0
+    private var materialTheme=2
+    private val liquidMaterial=LiquidMaterial(d)
     private var waveMoving=false
     private val edgePath = Path()
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -36,6 +37,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private val loc = IntArray(2)
     private val matrix = Matrix()
     private var backgroundShader: BitmapShader? = null
+    private var rawShader:BitmapShader?=null
     private var crop = Rect()
     private var scale = 1f
     private var scaleY = 1f
@@ -117,16 +119,17 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     }
     private fun dp(v: Float) = v * d
     private fun lerp(a: Float,b: Float,t: Float) = a + (b-a)*t
-    fun setBackdrop(bitmap: Bitmap, rect: Rect, sampleScale: Float, sampleScaleY: Float) {
+    fun setBackdrop(bitmap: Bitmap, rect: Rect, sampleScale: Float, sampleScaleY: Float,raw:Bitmap?=null) {
         frame = bitmap; crop = Rect(rect); scale = sampleScale; scaleY = sampleScaleY
         backgroundShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }
+        rawShader=raw?.let{BitmapShader(it,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply{setFilterMode(BitmapShader.FILTER_MODE_LINEAR)}}
         backdropDirty = true
         invalidate()
     }
     fun setStyle(settings: VolumeSettings) {
         rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; materialTheme=settings.theme;backdropDirty=true;invalidate()
     }
-    fun clearBackdrop() { frame = null; backgroundShader = null; backdropDirty = true; invalidate() }
+    fun clearBackdrop() { frame = null; backgroundShader = null; rawShader=null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
     fun open(startCompact: Boolean = false) {
         shown = .04f; expanded = if (startCompact) 0f else 1f; showTarget = 1f
@@ -172,7 +175,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         showTarget = 0f
         stretchTarget = 0f; stretchUntil = 0L; edgePulseTarget = 0f; edgeUntil = 0L; start()
     }
-    fun dispose() { cancelGesture(); ticking = false; removeCallbacks(step); removeCallbacks(compact); frame = null; backgroundShader = null }
+    fun dispose() { cancelGesture(); ticking = false; removeCallbacks(step); removeCallbacks(compact); frame = null; backgroundShader = null;rawShader=null }
     fun setVolume(v: Float) {
         if (dragging || abs(v-target) < .001f) return
         val next = v.coerceIn(0f,1f)
@@ -301,10 +304,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             if(backdropDirty){
                 matrix.setScale(1f/scale,1f/scaleY)
                 matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
-                shader.setLocalMatrix(matrix);backdropDirty=false
+                shader.setLocalMatrix(matrix);rawShader?.setLocalMatrix(matrix);backdropDirty=false
             }
         }
-        GlassMaterial.surface(c,p,shape,radius,shader,materialTheme,(vis*255).toInt(),expansion)
+        val opacity=(vis*255).toInt()
+        if(materialTheme!=2 || expansion<.20f || !liquidMaterial.draw(c,p,shape,radius,rawShader ?: shader,opacity))
+            GlassMaterial.surface(c,p,shape,radius,shader,materialTheme,opacity,expansion)
         c.restoreToCount(glassClip)
         p.color=Color.argb((vis*255).toInt(),250,250,248)
         c.drawPath(fillPath,p)

@@ -1,8 +1,10 @@
 package com.s23hype.iosvolume
 
 import android.graphics.*
+import com.drdisagree.glasslayer.xposed.glass.LiquidGlassShader
+import com.drdisagree.glasslayer.xposed.glass.LiquidGlassStyle
 
-/** Two non-refractive materials over the same continuous captured blur.
+/** Three distinct materials over a continuously updated backdrop.
  * Geometry and motion stay entirely in the existing renderers. */
 internal object GlassMaterial {
     fun surface(c:Canvas,p:Paint,r:RectF,rad:Float,blur:Shader?,theme:Int,opacity:Int,expansion:Float){
@@ -23,15 +25,35 @@ internal object GlassMaterial {
         c.drawRoundRect(r,rad,rad,p)
     }
     fun edge(c:Canvas,p:Paint,r:RectF,rad:Float,theme:Int,opacity:Int,density:Float){
-        if(theme!=0 || opacity<=0)return
+        if(theme==1 || opacity<=0)return
         p.shader=null;p.style=Paint.Style.STROKE;p.strokeWidth=.65f*density
-        p.color=Color.argb((opacity.coerceIn(0,255)*.30f).toInt(),240,244,250)
+        p.color=Color.argb((opacity.coerceIn(0,255)*(if(theme==2).50f else .30f)).toInt(),240,244,250)
         c.drawRoundRect(r,rad,rad,p);p.style=Paint.Style.FILL
     }
     fun track(c:Canvas,p:Paint,r:RectF,rad:Float,theme:Int,opacity:Int,density:Float){
         p.shader=null;p.style=Paint.Style.FILL
-        p.color=Color.argb((opacity.coerceIn(0,255)*(if(theme==0).18f else .09f)).toInt(),245,248,255)
+        p.color=Color.argb((opacity.coerceIn(0,255)*(if(theme==0).18f else if(theme==2).12f else .09f)).toInt(),245,248,255)
         c.drawRoundRect(r,rad,rad,p)
         edge(c,p,r,rad,theme,opacity,density)
+    }
+}
+
+/** Each renderer owns a lens so mutable shader uniforms never leak across surfaces. */
+internal class LiquidMaterial(private val density:Float){
+    private val lens=runCatching{LiquidGlassShader.create()}.getOrNull()
+    private val radii=FloatArray(4)
+    private val style=LiquidGlassStyle(refraction=1.10f,reflection=.35f,rim=.35f,shadow=1.15f)
+    private var failed=false
+    fun draw(c:Canvas,p:Paint,r:RectF,rad:Float,source:Shader?,opacity:Int,tint:Int=0x3028282a):Boolean{
+        val shader=lens ?: return false
+        if(failed || source==null || !c.isHardwareAccelerated || r.width()<1f || r.height()<1f)return false
+        return try{
+            radii.fill(rad)
+            LiquidGlassShader.update(shader,r.left,r.top,r.width(),r.height(),radii,tint,style,density)
+            shader.setInputShader("image",source)
+            p.style=Paint.Style.FILL;p.color=Color.WHITE;p.shader=shader;p.alpha=opacity.coerceIn(0,255)
+            c.drawRoundRect(r,rad,rad,p);true
+        }catch(e:Throwable){failed=true;android.util.Log.w("iOSVolume","Liquid material fallback",e);false}
+        finally{p.shader=null}
     }
 }

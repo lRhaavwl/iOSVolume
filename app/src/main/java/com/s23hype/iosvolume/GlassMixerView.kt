@@ -159,6 +159,7 @@ internal class GlassMixerView(
     private var disposed=false
     private var failed=false
     private val glyph=SpeakerGlyph()
+    private val materialLens=LiquidMaterial(d)
     private var materialTheme=appSettings.theme
     private var appEnabled=appSettings.appVolume
     private val appPage=AppVolumePage(this,audio,activity,right).apply{configure(appSettings.appVolume,appSettings.appPackages,appSettings.motion,appSettings.theme)}
@@ -307,7 +308,8 @@ internal class GlassMixerView(
     }
     private fun glass(c:Canvas,r:RectF,rad:Float,index:Int,tint:Int,opacity:Int){
         if(index==0){
-            GlassMaterial.surface(c,p,r,rad,blurredBackdrop,materialTheme,opacity,1f)
+            if(materialTheme!=2 || !materialLens.draw(c,p,r,rad,blurredBackdrop ?: backdrop,opacity))
+                GlassMaterial.surface(c,p,r,rad,blurredBackdrop,materialTheme,opacity,1f)
             GlassMaterial.edge(c,p,r,rad,materialTheme,opacity,d)
         }else{
             GlassMaterial.track(c,p,r,rad,materialTheme,opacity,d)

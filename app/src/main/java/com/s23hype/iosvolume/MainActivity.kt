@@ -30,6 +30,7 @@ class MainActivity : Activity() {
     private lateinit var body: LinearLayout
     private lateinit var atmosphere: SettingsAtmosphere
     private val panels=mutableListOf<LinearLayout>()
+    private val glassViews=mutableListOf<View>()
     private var blurListener:java.util.function.Consumer<Boolean>?=null
     private var blurSupported=false
     private var settings=VolumeSettings()
@@ -46,32 +47,24 @@ class MainActivity : Activity() {
         render(animate)
         if(changedTheme)animateTheme(settings.theme.toFloat())
     }
-    private fun panelBackground():GradientDrawable {
-        val blend=themeBlend.coerceIn(0f,1f)
-        val fill=Color.argb((34-17*blend).toInt(),230,238,250)
-        val border=Color.argb((42*(1f-blend)).toInt(),240,248,255)
-        return GradientDrawable().apply{
-            cornerRadius=dp(24).toFloat();setColor(fill)
-            setStroke(dp(1),border)
-        }
-    }
+    private fun materialFor(view:View,radius:Float):android.graphics.drawable.Drawable =
+        SettingsGlassDrawable(view,radius,{settings.theme},{atmosphere.sourceFor(view)})
     private fun applyTheme(){
-        val t=themeBlend.coerceIn(0f,1f)
-        val color=Color.argb(if(blurSupported)(125-34*t).toInt() else 255,17,23,35)
+        val theme=settings.theme
+        val color=Color.argb(if(blurSupported)when(theme){0->125;1->85;else->62} else 255,17,23,35)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color))
-        atmosphere.setMaterial(t,blurSupported)
-        panels.forEach{it.background=panelBackground()}
-        themeChoice.material=t;side.material=t;startup.material=t;motion.material=t
+        atmosphere.setMaterial(theme.toFloat(),blurSupported)
+        glassViews.forEach{it.invalidate()}
+        themeChoice.material=theme.toFloat();side.material=theme.toFloat();startup.material=theme.toFloat();motion.material=theme.toFloat()
     }
     private fun animateTheme(target:Float){
         themeAnimator?.cancel()
-        themeAnimator=ValueAnimator.ofFloat(themeBlend,target).apply{
-            duration=360;interpolator=PathInterpolator(.22f,.72f,.25f,1f)
-            addUpdateListener{themeBlend=it.animatedValue as Float;applyTheme()}
-            start()
-        }
-        runCatching{window.setBackgroundBlurRadius(if(blurSupported)dp(if(settings.theme==0)30 else 24)else 0)}
+        applyTheme()
+        body.alpha=.82f
+        body.animate().alpha(1f).setDuration(320L).setInterpolator(PathInterpolator(.22f,.72f,.25f,1f)).start()
+        runCatching{window.setBackgroundBlurRadius(if(blurSupported)dp(blurRadius())else 0)}
     }
+    private fun blurRadius()=when(settings.theme){0->42;1->28;else->8}
     private fun render(animate:Boolean=true){
         updating=true
         side.select(if(settings.right)1 else 0,animate)
@@ -106,7 +99,8 @@ class MainActivity : Activity() {
         val group=LinearLayout(this).apply{
             orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(15),dp(16),dp(15))
         }
-        panels.add(group)
+        panels.add(group);glassViews.add(group)
+        group.background=materialFor(group,24f)
         body.addView(group,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
         group.addView(text(title,17f,Color.WHITE,true),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(12)})
         return group
@@ -114,7 +108,8 @@ class MainActivity : Activity() {
     private fun action(label:String,onClick:()->Unit)=Button(this).apply{
         text=label;isAllCaps=false;textSize=14f;setTextColor(Color.WHITE)
         minHeight=0;minimumHeight=0;setPadding(dp(14),0,dp(14),0)
-        val bg=GradientDrawable().apply{cornerRadius=dp(15).toFloat();setColor(0x24dceaff)}
+        val bg=materialFor(this,15f)
+        glassViews.add(this)
         background=RippleDrawable(ColorStateList.valueOf(0x30ffffff),bg,null)
         setOnClickListener{performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);onClick()}
     }
@@ -130,7 +125,7 @@ class MainActivity : Activity() {
         root.addView(atmosphere,FrameLayout.LayoutParams(-1,-1))
         val scroll=ScrollView(this).apply{isFillViewport=true;isVerticalScrollBarEnabled=false;clipToPadding=false}
         body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(20),dp(20),dp(24))}
-        scroll.addView(body,ScrollView.LayoutParams(-1,-2));root.addView(scroll,FrameLayout.LayoutParams(-1,-1))
+        scroll.addView(body,FrameLayout.LayoutParams(-1,-2));root.addView(scroll,FrameLayout.LayoutParams(-1,-1))
         root.setOnApplyWindowInsetsListener{_,insets->
             val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             body.setPadding(dp(20)+bars.left,dp(20)+bars.top,dp(20)+bars.right,dp(24)+bars.bottom)
@@ -146,7 +141,7 @@ class MainActivity : Activity() {
         }
         header.addView(badge);body.addView(header)
         val appearance=section("Glass theme")
-        themeChoice=GlassChoice(this,listOf("Frosted Glass","Live Blur")){update(settings.copy(theme=it))}
+        themeChoice=GlassChoice(this,listOf("Frosted Glass","Live Blur","Liquid Glass")){update(settings.copy(theme=it))}
         appearance.addView(themeChoice,LinearLayout.LayoutParams(-1,dp(48)))
         val position=section("Volume preview")
         preview=PositionPreview(this){next->update(next,false)}
@@ -185,13 +180,18 @@ class MainActivity : Activity() {
         chooseApps=action("Choose apps"){pickApps()}
         apps.addView(chooseApps,LinearLayout.LayoutParams(-1,dp(44)))
         body.addView(text("Made by s23_hype · GlassLayer / drdisagree",11f,0xffaab7ca.toInt()).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(20)})
+        for(choice in listOf(themeChoice,side,startup,motion)){
+            choice.source={atmosphere.sourceFor(choice)};glassViews.add(choice)
+        }
+        atmosphere.onFrame={if(settings.theme==2)glassViews.forEach{if(it.isShown)it.invalidate()}}
+        scroll.setOnScrollChangeListener{_,_,_,_,_->if(settings.theme==2)glassViews.forEach{it.invalidate()}}
         setContentView(root);root.requestApplyInsets()
         render(false);applyTheme()
         blurListener=java.util.function.Consumer<Boolean>{enabled->runOnUiThread{
-            if(!isDestroyed){blurSupported=enabled;applyTheme();runCatching{window.setBackgroundBlurRadius(if(enabled)dp(if(settings.theme==0)30 else 24)else 0)}}
+            if(!isDestroyed){blurSupported=enabled;applyTheme();runCatching{window.setBackgroundBlurRadius(if(enabled)dp(blurRadius())else 0)}}
         }}
         runCatching{windowManager.addCrossWindowBlurEnabledListener(mainExecutor,blurListener!!)}
-        runCatching{window.setBackgroundBlurRadius(if(blurSupported)dp(if(settings.theme==0)30 else 24)else 0)}
+        runCatching{window.setBackgroundBlurRadius(if(blurSupported)dp(blurRadius())else 0)}
         root.post{
             if(!entrancePlayed && !isDestroyed){
                 entrancePlayed=true
@@ -218,6 +218,9 @@ private class GlassChoice(context:Context,labels:List<String>,private val change
     private var position=0f
     private var animator:ValueAnimator?=null
     private val d=resources.displayMetrics.density
+    private val lens=LiquidMaterial(d)
+    private val selectedRect=RectF()
+    var source:(()->Shader?)?=null
     var material=0f
         set(value){field=value;invalidate()}
     init{
@@ -250,8 +253,12 @@ private class GlassChoice(context:Context,labels:List<String>,private val change
         p.color=0x25101825;c.drawRoundRect(0f,0f,width.toFloat(),height.toFloat(),radius,radius,p)
         val w=(width-paddingLeft-paddingRight).toFloat()/childCount.coerceAtLeast(1)
         val x=paddingLeft+w*position
-        p.color=Color.argb((54-13*material).toInt(),225,240,255)
-        c.drawRoundRect(x,paddingTop.toFloat(),x+w,height-paddingBottom.toFloat(),13*d,13*d,p)
+        selectedRect.set(x,paddingTop.toFloat(),x+w,height-paddingBottom.toFloat())
+        if(material.toInt()!=2 || !lens.draw(c,p,selectedRect,13*d,source?.invoke(),255,0x353c536d)){
+            p.color=Color.argb(if(material.toInt()==0)74 else 46,225,240,255)
+            c.drawRoundRect(selectedRect,13*d,13*d,p)
+        }
+        GlassMaterial.edge(c,p,selectedRect,13*d,material.toInt(),255,d)
         super.onDraw(c)
     }
     override fun onDetachedFromWindow(){animator?.cancel();super.onDetachedFromWindow()}
@@ -263,6 +270,21 @@ private class SettingsAtmosphere(context:Context):View(context){
     private var phase=0f
     private var material=0f
     private var nativeBlur=false
+    var onFrame:(()->Unit)?=null
+    private val location=IntArray(2)
+    private val targetLocation=IntArray(2)
+    fun sourceFor(view:View):Shader?{
+        if(width<=0 || height<=0)return null
+        getLocationInWindow(location);view.getLocationInWindow(targetLocation)
+        val dx=(targetLocation[0]-location[0]).toFloat();val dy=(targetLocation[1]-location[1]).toFloat()
+        return scene(dx,dy)
+    }
+    private fun scene(dx:Float,dy:Float):Shader{
+        val angle=phase*2f*PI.toFloat()
+        val w=width.toFloat().coerceAtLeast(1f);val h=height.toFloat().coerceAtLeast(1f)
+        return LinearGradient(w*(.12f+.10f*sin(angle))-dx,-dy,w*(.88f+.08f*cos(angle))-dx,h-dy,
+            intArrayOf(0xff172c49.toInt(),0xff465679.toInt(),0xff514060.toInt(),0xff152d3a.toInt()),floatArrayOf(0f,.36f,.68f,1f),Shader.TileMode.CLAMP)
+    }
     private var animator:ValueAnimator?=null
     private val colors=intArrayOf(0x704979c0,0x004979c0)
     private val violet=intArrayOf(0x605e477d,0x005e477d)
@@ -271,11 +293,14 @@ private class SettingsAtmosphere(context:Context):View(context){
         if(animator!=null)return
         animator=ValueAnimator.ofFloat(0f,1f).apply{
             duration=16000L;repeatCount=ValueAnimator.INFINITE;interpolator=android.view.animation.LinearInterpolator()
-            addUpdateListener{phase=it.animatedValue as Float;invalidate()};start()
+            addUpdateListener{phase=it.animatedValue as Float;invalidate();onFrame?.invoke()};start()
         }
     }
     fun pauseMotion(){animator?.cancel();animator=null}
     override fun onDraw(c:Canvas){
+        if(material.toInt()==2){
+            p.shader=scene(0f,0f);p.alpha=if(nativeBlur)180 else 255;c.drawRect(0f,0f,width.toFloat(),height.toFloat(),p);p.shader=null;return
+        }
         if(!nativeBlur)c.drawColor(0xff101621.toInt())
         val angle=phase*2f*PI.toFloat()
         val w=width.toFloat();val h=height.toFloat();if(w<=0 || h<=0)return
@@ -298,6 +323,7 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
     private val clip=Path()
     private val speaker=SpeakerGlyph()
     private val liquid=LiquidFill()
+    private val materialLens=LiquidMaterial(resources.displayMetrics.density)
     private var side=.0f
     private var vertical=.24f
     private var expansion=1f
@@ -357,7 +383,8 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
         val x=left+(right-left)*side
         val top=phone.top+h*.065f+(h*.83f-barH)*vertical
         capsule.set(x,top,x+barW,top+barH)
-        GlassMaterial.surface(c,p,capsule,barW/2,null,settings.theme,255,expansion)
+        if(settings.theme!=2 || !materialLens.draw(c,p,capsule,barW/2,wallpaper,255))
+            GlassMaterial.surface(c,p,capsule,barW/2,null,settings.theme,255,expansion)
         GlassMaterial.edge(c,p,capsule,barW/2,settings.theme,255,resources.displayMetrics.density)
         clip.reset();clip.addRoundRect(capsule,barW/2,barW/2,Path.Direction.CW)
         val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.make(capsule,level,settings.motion),p)
@@ -381,4 +408,27 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
     }
     override fun performClick():Boolean{super.performClick();return true}
     override fun onDetachedFromWindow(){positionAnimator?.cancel();demoAnimator?.cancel();super.onDetachedFromWindow()}
+}
+
+/** Drawable samples the in-app scene, not other apps' private screen contents. */
+private class SettingsGlassDrawable(private val owner:View,private val radiusDp:Float,
+    private val theme:()->Int,private val source:()->Shader?):android.graphics.drawable.Drawable(){
+    private val p=Paint(Paint.ANTI_ALIAS_FLAG)
+    private val r=RectF()
+    private val density=owner.resources.displayMetrics.density
+    private val lens=LiquidMaterial(density)
+    override fun draw(canvas:Canvas){
+        r.set(bounds)
+        val rad=(radiusDp*density).coerceAtMost(min(r.width(),r.height())*.5f)
+        val mode=theme()
+        if(mode!=2 || !lens.draw(canvas,p,r,rad,source(),230,0x40182035)){
+            p.style=Paint.Style.FILL;p.shader=null
+            p.color=Color.argb(if(mode==0)53 else 23,225,235,250)
+            canvas.drawRoundRect(r,rad,rad,p)
+        }
+        GlassMaterial.edge(canvas,p,r,rad,mode,255,density)
+    }
+    override fun setAlpha(alpha:Int){}
+    override fun setColorFilter(filter:ColorFilter?){}
+    @Deprecated("Deprecated in Android") override fun getOpacity()=PixelFormat.TRANSLUCENT
 }
