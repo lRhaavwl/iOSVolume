@@ -76,9 +76,9 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val next = v.coerceIn(0f,1f)
         val delta = next - target
         target = next; showTarget = 1f; expandTarget = 1f
-        val amount = if ((next >= .999f && delta > 0f) || (next <= .001f && delta < 0f)) .92f else (.28f + abs(delta)*1.25f).coerceAtMost(.65f)
+        val amount = if ((next >= .999f && delta > 0f) || (next <= .001f && delta < 0f)) .96f else (.43f + abs(delta)*1.5f).coerceAtMost(.80f)
         stretchTarget = if (delta > 0f) amount else -amount
-        stretchUntil = SystemClock.uptimeMillis() + 92L
+        stretchUntil = SystemClock.uptimeMillis() + 145L
         start()
     }
     fun isAdjusting(): Boolean = dragging || abs(target-level) > .003f || abs(velocity) > .03f || abs(stretch-stretchTarget) > .025f
@@ -98,7 +98,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                 velocity += ((target-level)*920f - velocity*51f)*dt; level += velocity*dt
                 shapeVelocity += ((expandTarget-expanded)*520f - shapeVelocity*34f)*dt; expanded += shapeVelocity*dt
                 showVelocity += ((showTarget-shown)*650f - showVelocity*42f)*dt; shown += showVelocity*dt
-                stretchVelocity += ((stretchTarget-stretch)*760f - stretchVelocity*31f)*dt
+                stretchVelocity += ((stretchTarget-stretch)*650f - stretchVelocity*34f)*dt
                 stretch += stretchVelocity*dt
             }
             invalidate()
@@ -116,12 +116,15 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val t = expanded.coerceIn(0f,1.06f); val vis = shown.coerceIn(0f,1f)
         // Recompute geometry so refraction, rim, fill and icon all follow the stretch.
         val elastic = stretch.coerceIn(-1.12f,1.12f)
-        val w = dp(lerp(46f,58f,t) - 2.8f*abs(elastic)) * lerp(.92f,1f,vis)
-        val baseH = dp(lerp(140f,170f,t)) * lerp(.96f,1f,vis)
-        val centerX = dp(lerp(34f,43f,t)) - (1f-vis)*dp(5f)
-        val baseTop = dp(28f)+(dp(170f)-baseH)*.5f
-        val top = baseTop-dp(9f)*max(elastic,0f)-dp(2f)*max(-elastic,0f)
-        val bottom = baseTop+baseH+dp(10f)*max(-elastic,0f)+dp(2f)*max(elastic,0f)
+        // Reference: the lower cap is nearly stationary; the upper cap rises
+        // as volume changes and the body expands horizontally from its center.
+        val progress = level.coerceIn(0f,1f)
+        val expansion = t.coerceIn(0f,1f)
+        val w = dp(lerp(46f,58f,t) - 1.4f*abs(elastic)) * lerp(.94f,1f,vis)
+        val baseH = dp(lerp(142f,166f,t) + 7f*progress*expansion)
+        val centerX = dp(43f) - (1f-vis)*dp(4f)
+        val bottom = dp(198f + 2f*max(-elastic,0f))
+        val top = bottom-baseH-dp(12f)*max(elastic,0f)+dp(5f)*max(-elastic,0f)
         shape.set(centerX-w*.5f,top,centerX+w*.5f,bottom)
         val h = shape.height()
         val radius = w*.5f
@@ -135,8 +138,10 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         c.clipPath(clip)
         p.style=Paint.Style.FILL
         if (shader != null) {
+            val oldX = loc[0]; val oldY = loc[1]
+            getLocationOnScreen(loc)
+            if (oldX != loc[0] || oldY != loc[1]) backdropDirty = true
             if (backdropDirty) {
-                getLocationOnScreen(loc)
                 matrix.setScale(1f/scale,1f/scaleY)
                 matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
                 shader.setLocalMatrix(matrix)
@@ -154,7 +159,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         }
         c.drawRoundRect(shape,radius,radius,p); p.shader=null
         val fillTop = shape.bottom - h*level.coerceIn(0f,1f)
-        p.color=Color.argb((vis*239).toInt(),255,255,255)
+        p.color=Color.argb((vis*244).toInt(),255,255,255)
         c.drawRect(shape.left,fillTop,shape.right,shape.bottom,p)
         c.restoreToCount(saved)
         p.style=Paint.Style.STROKE; p.strokeWidth=dp(.7f)

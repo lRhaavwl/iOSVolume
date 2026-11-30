@@ -87,7 +87,12 @@ private class VolumeSession(private val dialog: Dialog) {
     private val keyguard = dialog.context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     private var oldAttrs: WindowManager.LayoutParams? = null
     private var oldBackground: android.graphics.drawable.Drawable? = null
-    private val originals = java.util.IdentityHashMap<View, Float>()
+    private data class NativeState(val alpha: Float, val visibility: Int)
+    private val originals = java.util.IdentityHashMap<View, NativeState>()
+    private var oldElevation = 0f
+    private var oldTranslationZ = 0f
+    private var oldOutline: android.view.ViewOutlineProvider? = null
+    private var oldClipToOutline = false
     private var hasBackdrop = false
     private var closing = false
     private var oldForeground: android.graphics.drawable.Drawable? = null
@@ -226,6 +231,10 @@ private class VolumeSession(private val dialog: Dialog) {
         val v = CapsuleView(dialog.context, volume(), ::adjust, ::close, ::confirmFrame)
         oldAttrs = WindowManager.LayoutParams().apply { copyFrom(w.attributes) }
         oldBackground = root.background
+        oldElevation = root.elevation
+        oldTranslationZ = root.translationZ
+        oldOutline = root.outlineProvider
+        oldClipToOutline = root.clipToOutline
         oldForeground = root.foreground
         oldBlurRadius = (w.call("getBackgroundBlurRadius") as? Int) ?: (w.field("mBackgroundBlurRadius") as? Int)
         oldPadding = intArrayOf(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom)
@@ -264,6 +273,10 @@ private class VolumeSession(private val dialog: Dialog) {
             if (oldBlurRadius != null) window?.setBackgroundBlurRadius(0)
             root.background = null
             root.foreground = null
+            root.elevation = 0f
+            root.translationZ = 0f
+            root.outlineProvider = null
+            root.clipToOutline = false
             root.setPadding(0, 0, 0, 0)
             committed = true
             suppressNative()
@@ -280,11 +293,15 @@ private class VolumeSession(private val dialog: Dialog) {
         for (i in 0 until root.childCount) {
             val child = root.getChildAt(i)
             if (child === v) continue
-            if (!originals.containsKey(child)) originals[child] = child.alpha
+            if (!originals.containsKey(child)) originals[child] = NativeState(child.alpha, child.visibility)
             if (child.alpha != 0f) child.alpha = 0f
+            if (child.visibility == View.VISIBLE) child.visibility = View.INVISIBLE
         }
         if (root.background != null) root.background = null
         if (root.foreground != null) root.foreground = null
+        if (root.elevation != 0f) root.elevation = 0f
+        if (root.translationZ != 0f) root.translationZ = 0f
+        if (root.outlineProvider != null) root.outlineProvider = null
     }
     fun touch(event: android.view.MotionEvent): Boolean {
         val v = capsule ?: return false
@@ -303,9 +320,9 @@ private class VolumeSession(private val dialog: Dialog) {
         closed = true; pending = false; serial++; main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume)
         runCatching { decor?.viewTreeObserver?.removeOnPreDrawListener(hideStock) }
         capsule?.dispose(); capsule?.let { decor?.removeView(it) }; capsule = null
-        originals.forEach { (v, alpha) -> v.alpha = alpha }; originals.clear()
+        originals.forEach { (v, state) -> v.alpha = state.alpha; v.visibility = state.visibility }; originals.clear()
         if (installed) {
-            runCatching { if (committed) { window?.setBackgroundDrawable(oldBackground); decor?.background = oldBackground; decor?.foreground = oldForeground; oldBlurRadius?.let { window?.setBackgroundBlurRadius(it) }; oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) } } }
+            runCatching { if (committed) { window?.setBackgroundDrawable(oldBackground); decor?.background = oldBackground; decor?.foreground = oldForeground; decor?.elevation = oldElevation; decor?.translationZ = oldTranslationZ; decor?.outlineProvider = oldOutline; decor?.clipToOutline = oldClipToOutline; oldBlurRadius?.let { window?.setBackgroundBlurRadius(it) }; oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) } } }
             runCatching { oldAttrs?.let { window?.attributes = it } }
             decor?.requestLayout(); decor?.invalidate()
         }
