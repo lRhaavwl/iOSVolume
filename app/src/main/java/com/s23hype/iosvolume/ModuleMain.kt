@@ -51,13 +51,18 @@ class ModuleMain : XposedModule() {
                 result
             }
             hook(stop).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
-                guarded { sessions.remove(chain.thisObject as Dialog)?.close() }; chain.proceed()
+                val result = chain.proceed()
+                guarded { sessions.remove(chain.thisObject as Dialog)?.close() }
+                result
             }
             hook(changed).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
                 val result = chain.proceed(); guarded { sessions[chain.thisObject as Dialog]?.sync() }; result
             }
             hook(dismiss).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
-                guarded { (chain.thisObject.field("dialog") as? Dialog)?.let { sessions[it]?.animateClose() } }; chain.proceed()
+                guarded {
+                    val panelView = chain.thisObject
+                    sessions.entries.firstOrNull { it.key.field("panelView") === panelView }?.value?.animateClose()
+                }; chain.proceed()
             }
             hook(touch).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
                 val event = chain.args.firstOrNull() as? android.view.MotionEvent
@@ -84,6 +89,8 @@ private class VolumeSession(private val dialog: Dialog) {
     private var oldBackground: android.graphics.drawable.Drawable? = null
     private val originals = java.util.IdentityHashMap<View, Float>()
     private var hasBackdrop = false
+    private var closing = false
+    private var oldForeground: android.graphics.drawable.Drawable? = null
     private var startedAt = 0L
     private var oldPadding: IntArray? = null
     private var lastObserved = -1
@@ -163,9 +170,9 @@ private class VolumeSession(private val dialog: Dialog) {
         return Rect(bounds.left, top, bounds.left + px(100f), top + px(230f))
     }
     private fun capture() {
-        if (closed || pending || !committed) return
+        if (closed || closing || pending || !committed) return
         if (hasBackdrop && capsule?.isAdjusting() == true) {
-            main.postDelayed(tick, 100L)
+            main.postDelayed(tick, 90L)
             return
         }
         try {
@@ -179,7 +186,7 @@ private class VolumeSession(private val dialog: Dialog) {
             val r = Rect(loc[0], loc[1] + px(8f), loc[0] + px(94f), loc[1] + px(225f))
             r.inset(-px(16f), -px(16f)); if (!r.intersect(bounds)) { close(); return }
             val display = root.display?.displayId ?: 0
-            pending = true; val id = ++serial; val scale = .50f
+            pending = true; val id = ++serial; val scale = .55f
             main.postDelayed({ if (!closed && pending && id == serial) { pending = false; serial++; retry() } }, 350L)
             worker.post {
                 val started = ScreenCaptureBridge.capture(display, r, scale, arrayOf(surface), true) { bitmap ->
@@ -189,11 +196,19 @@ private class VolumeSession(private val dialog: Dialog) {
                         if (bitmap == null || bitmap.width < 2 || bitmap.height < 2) { retry(); return@post }
                         try {
                             if (!mediaOnly() || !dialog.isShowing) { close(); return@post }
-                            if (!committed || !installed) return@post
-                            capsule?.setBackdrop(bitmap, r, scale)
+                            if (!committed || !installed || closing) return@post
+                            // Some Samsung captureDisplay variants return the entire display even when a crop was requested.
+                            // Validate the returned size before mapping pixels to the capsule.
+                            val cropped = kotlin.math.abs(bitmap.width - r.width()*scale) <= 5 &&
+                                kotlin.math.abs(bitmap.height - r.height()*scale) <= 5
+                            val full = kotlin.math.abs(bitmap.width - bounds.width()*scale) <= 5 &&
+                                kotlin.math.abs(bitmap.height - bounds.height()*scale) <= 5
+                            if (!cropped && !full) { Log.w("iOSVolume", "Unexpected capture dimensions: ${bitmap.width}x${bitmap.height}"); retry(); return@post }
+                            val source = if (cropped) r else bounds
+                            capsule?.setBackdrop(bitmap, source, bitmap.width.toFloat()/source.width(), bitmap.height.toFloat()/source.height())
                             hasBackdrop = true
                             misses = 0
-                            main.postDelayed(tick, 160L)
+                            main.postDelayed(tick, 100L)
                         } catch (e: Throwable) { Log.e("iOSVolume", "Rendering setup failed", e); close() }
                     }
                 }
@@ -210,6 +225,7 @@ private class VolumeSession(private val dialog: Dialog) {
         val v = CapsuleView(dialog.context, volume(), ::adjust, ::close, ::confirmFrame)
         oldAttrs = WindowManager.LayoutParams().apply { copyFrom(w.attributes) }
         oldBackground = root.background
+        oldForeground = root.foreground
         oldPadding = intArrayOf(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom)
         decor = root
         installed = true
@@ -220,7 +236,9 @@ private class VolumeSession(private val dialog: Dialog) {
             copyFrom(w.attributes)
             gravity = Gravity.TOP or Gravity.LEFT
             x = 0; y = planned().top; width = px(100f); height = px(230f)
-            dimAmount = 0f; flags = flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
+            dimAmount = 0f
+            flags = flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
+            setBlurBehindRadius(0)
         }
         main.postDelayed(readinessTimeout, 400L)
         v.open()
@@ -241,7 +259,9 @@ private class VolumeSession(private val dialog: Dialog) {
             kotlin.math.abs(screen[1] - target.top) > px(48f)) return
         try {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            window?.setBackgroundBlurRadius(0)
             root.background = null
+            root.foreground = null
             root.setPadding(0, 0, 0, 0)
             committed = true
             suppressNative()
@@ -262,13 +282,20 @@ private class VolumeSession(private val dialog: Dialog) {
             if (child.alpha != 0f) child.alpha = 0f
         }
         if (root.background != null) root.background = null
+        if (root.foreground != null) root.foreground = null
     }
     fun touch(event: android.view.MotionEvent): Boolean {
         val v = capsule ?: return false
         if (!committed || closed) return false
         return try { v.handle(event) } catch (e: Throwable) { close(); false }
     }
-    fun animateClose() { if (committed) capsule?.collapse() else close() }
+    fun animateClose() {
+        if (committed) {
+            closing = true
+            main.removeCallbacks(tick)
+            capsule?.collapse()
+        } else close()
+    }
     fun close() {
         if (closed) return
         closed = true; pending = false; serial++; main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume)
@@ -276,7 +303,7 @@ private class VolumeSession(private val dialog: Dialog) {
         capsule?.dispose(); capsule?.let { decor?.removeView(it) }; capsule = null
         originals.forEach { (v, alpha) -> v.alpha = alpha }; originals.clear()
         if (installed) {
-            runCatching { if (committed) { window?.setBackgroundDrawable(oldBackground); decor?.background = oldBackground; oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) } } }
+            runCatching { if (committed) { window?.setBackgroundDrawable(oldBackground); decor?.background = oldBackground; decor?.foreground = oldForeground; oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) } } }
             runCatching { oldAttrs?.let { window?.attributes = it } }
             decor?.requestLayout(); decor?.invalidate()
         }

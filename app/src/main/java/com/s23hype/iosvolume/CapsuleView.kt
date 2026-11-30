@@ -21,8 +21,9 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var backgroundShader: BitmapShader? = null
     private var crop = Rect()
     private var scale = 1f
+    private var scaleY = 1f
     private var frame: Bitmap? = null
-    private val glassStyle = LiquidGlassStyle(refraction=1.35f,reflection=.75f,rim=.8f,shadow=1.35f)
+    private val glassStyle = LiquidGlassStyle(refraction=1.55f,reflection=.50f,rim=.40f,shadow=1.4f)
     private val radii = FloatArray(4)
     private val lastShape = RectF()
     private var backdropDirty = true
@@ -31,7 +32,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private val labelFace = Typeface.create("sans-serif-medium",Typeface.NORMAL)
     private var shown = 0f
     private var showTarget = 1f
-    private var expanded = 1f
+    private var expanded = .25f
     private var expandTarget = 1f
     private var level = initial
     private var target = initial
@@ -49,18 +50,18 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     init { isClickable = true; contentDescription = "Media volume"; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES }
     private fun dp(v: Float) = v * d
     private fun lerp(a: Float,b: Float,t: Float) = a + (b-a)*t
-    fun setBackdrop(bitmap: Bitmap, rect: Rect, sampleScale: Float) {
-        frame = bitmap; crop = Rect(rect); scale = sampleScale
+    fun setBackdrop(bitmap: Bitmap, rect: Rect, sampleScale: Float, sampleScaleY: Float) {
+        frame = bitmap; crop = Rect(rect); scale = sampleScale; scaleY = sampleScaleY
         backgroundShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
         backdropDirty = true
         invalidate()
     }
-    fun open() { shown = .32f; showTarget = 1f; expandTarget = 1f; scheduleCompact(1050L); start() }
+    fun open() { shown = .42f; expanded = .25f; showTarget = 1f; expandTarget = 1f; start() }
     fun collapse() { showTarget = 0f; expandTarget = 0f; start() }
     fun dispose() { ticking = false; removeCallbacks(step); removeCallbacks(compact); frame = null; backgroundShader = null }
     fun setVolume(v: Float) {
         if (dragging || abs(v-target) < .001f) return
-        target = v.coerceIn(0f,1f); expandTarget = 1f; scheduleCompact(1050L); start()
+        target = v.coerceIn(0f,1f); showTarget = 1f; expandTarget = 1f; start()
     }
     fun isAdjusting(): Boolean = dragging || abs(target-level) > .003f || abs(velocity) > .03f
     private val compact = Runnable { if (!dragging && showTarget > 0f) { expandTarget = 0f; start() } }
@@ -72,13 +73,13 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             val now = System.nanoTime()
             val elapsed = if (last == 0L) 1f/120f else ((now-last)/1e9f).coerceIn(.001f,.10f)
             last = now
-            if (!dragging && showTarget > 0f && SystemClock.uptimeMillis() >= compactAt) expandTarget = 0f
+            
             val steps = ceil(elapsed * 120f).toInt().coerceIn(1,12)
             val dt = elapsed / steps
             repeat(steps) {
-                velocity += ((target-level)*690f - velocity*48f)*dt; level += velocity*dt
-                shapeVelocity += ((expandTarget-expanded)*360f - shapeVelocity*31f)*dt; expanded += shapeVelocity*dt
-                showVelocity += ((showTarget-shown)*420f - showVelocity*35f)*dt; shown += showVelocity*dt
+                velocity += ((target-level)*920f - velocity*51f)*dt; level += velocity*dt
+                shapeVelocity += ((expandTarget-expanded)*520f - shapeVelocity*34f)*dt; expanded += shapeVelocity*dt
+                showVelocity += ((showTarget-shown)*650f - showVelocity*42f)*dt; shown += showVelocity*dt
             }
             invalidate()
             if (abs(shown-showTarget)<.002f && abs(showVelocity)<.01f && abs(expanded-expandTarget)<.002f && abs(shapeVelocity)<.01f && abs(level-target)<.002f && abs(velocity)<.01f) { shown=showTarget; expanded=expandTarget; level=target; ticking=false; invalidate() }
@@ -93,17 +94,17 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private fun drawCapsule(c: Canvas) {
         check(c.isHardwareAccelerated)
         val t = expanded.coerceIn(0f,1.06f); val vis = shown.coerceIn(0f,1f)
-        val w = dp(lerp(10f,58f,t)) * lerp(.76f,1f,vis)
-        val h = dp(lerp(138f,174f,t)) * lerp(.80f,1f,vis)
-        val left = dp(lerp(3f,14f,t)) - (1f-vis)*dp(14f)
-        val top = dp(28f)+(dp(174f)-h)*.5f
+        val w = dp(lerp(12f,58f,t)) * lerp(.84f,1f,vis)
+        val h = dp(lerp(140f,170f,t)) * lerp(.85f,1f,vis)
+        val left = dp(lerp(4f,14f,t)) - (1f-vis)*dp(9f)
+        val top = dp(28f)+(dp(170f)-h)*.5f
         shape.set(left,top,left+w,top+h)
         val radius = w*.5f
         clip.reset(); clip.addRoundRect(shape,radius,radius,Path.Direction.CW)
         val shader = backgroundShader
         val geometryChanged = shape != lastShape
         if (geometryChanged || rimShader == null) {
-            rimShader = LinearGradient(shape.left,shape.top,shape.right,shape.bottom,intArrayOf(0x88ffffff.toInt(),0x66000000,0x99000000.toInt(),0x77ffffff),floatArrayOf(0f,.23f,.70f,1f),Shader.TileMode.CLAMP)
+            rimShader = LinearGradient(shape.left,shape.top,shape.right,shape.bottom,intArrayOf(0x99ffffff.toInt(),0x73000000,0x80000000.toInt(),0x99ffffff.toInt()),floatArrayOf(0f,.19f,.80f,1f),Shader.TileMode.CLAMP)
         }
         val saved = c.save()
         c.clipPath(clip)
@@ -111,14 +112,14 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         if (shader != null) {
             if (backdropDirty) {
                 getLocationOnScreen(loc)
-                matrix.setScale(1f/scale,1f/scale)
+                matrix.setScale(1f/scale,1f/scaleY)
                 matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
                 shader.setLocalMatrix(matrix)
                 glass.setInputShader("image", shader)
             }
             if (geometryChanged || backdropDirty) {
                 radii.fill(radius)
-                LiquidGlassShader.update(glass,shape.left,shape.top,w,h,radii,Color.argb(43,38,34,30),glassStyle,d)
+                LiquidGlassShader.update(glass,shape.left,shape.top,w,h,radii,Color.argb(27,36,34,30),glassStyle,d)
                 backdropDirty=false
             }
             p.color=Color.WHITE; p.shader=glass; p.alpha=(vis*255).toInt()
@@ -128,7 +129,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         }
         c.drawRoundRect(shape,radius,radius,p); p.shader=null
         val fillTop = shape.bottom - h*level.coerceIn(0f,1f)
-        p.color=Color.argb((vis*248).toInt(),255,255,255)
+        p.color=Color.argb((vis*239).toInt(),255,255,255)
         c.drawRect(shape.left,fillTop,shape.right,shape.bottom,p)
         c.restoreToCount(saved)
         p.style=Paint.Style.STROKE; p.strokeWidth=dp(.7f)
@@ -137,11 +138,11 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         lastShape.set(shape)
         if (t>.30f) {
             val a=((t-.30f)/.70f).coerceIn(0f,1f)*vis
-            val centerX=shape.centerX(); val centerY=shape.bottom-dp(28f)
-            p.color=if (fillTop < centerY-dp(9f)) Color.argb((a*160).toInt(),70,70,70) else Color.argb((a*175).toInt(),235,235,235)
-            drawSpeaker(c,centerX,centerY,dp(.73f)*lerp(.82f,1f,t.coerceIn(0f,1f)),level)
-            p.color=Color.argb((a*245).toInt(),255,255,255); p.textSize=dp(13f); p.typeface=labelFace; p.textAlign=Paint.Align.CENTER
-            c.drawText("Volume",centerX,shape.top-dp(9f),p)
+            val centerX=shape.centerX(); val centerY=shape.bottom-h*.17f
+            p.color=if (fillTop < centerY-dp(9f)) Color.argb((a*175).toInt(),87,86,84) else Color.argb((a*155).toInt(),238,237,229)
+            drawSpeaker(c,centerX,centerY,dp(.82f)*lerp(.80f,1f,t.coerceIn(0f,1f)),level)
+            p.color=Color.argb((a*245).toInt(),255,255,255); p.textSize=dp(13.4f); p.typeface=labelFace; p.textAlign=Paint.Align.CENTER
+            c.drawText("Volume",centerX,shape.top-dp(10f),p)
         }
     }
     private fun drawSpeaker(c: Canvas,x: Float,y: Float,s: Float,v: Float) {
@@ -150,14 +151,22 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         c.translate(-(right-12f)*.5f,0f)
         icon.reset(); icon.moveTo(-10f,-4f); icon.lineTo(-5f,-4f); icon.lineTo(1f,-9f); icon.quadTo(3f,-10f,3f,-7f); icon.lineTo(3f,7f); icon.quadTo(3f,10f,1f,9f); icon.lineTo(-5f,4f); icon.lineTo(-10f,4f); icon.quadTo(-12f,4f,-12f,2f); icon.lineTo(-12f,-2f); icon.quadTo(-12f,-4f,-10f,-4f); icon.close(); c.drawPath(icon,p)
         p.style=Paint.Style.STROKE; p.strokeWidth=2.2f; p.strokeCap=Paint.Cap.ROUND
-        if (v<.015f) c.drawLine(-11f,-11f,12f,11f,p) else { c.drawArc(-1f,-6f,11f,6f,-48f,96f,false,p); if(v>.36f)c.drawArc(-4f,-10f,19f,10f,-44f,88f,false,p); if(v>.74f)c.drawArc(-7f,-14f,27f,14f,-40f,80f,false,p) }
+        if (v<.015f) c.drawLine(-11f,-11f,12f,11f,p) else {
+            val alpha=p.alpha
+            c.drawArc(-1f,-6f,11f,6f,-48f,96f,false,p)
+            p.alpha=(alpha*((v-.24f)/.18f).coerceIn(0f,1f)).toInt()
+            c.drawArc(-4f,-10f,19f,10f,-44f,88f,false,p)
+            p.alpha=(alpha*((v-.62f)/.18f).coerceIn(0f,1f)).toInt()
+            c.drawArc(-7f,-14f,27f,14f,-40f,80f,false,p)
+            p.alpha=alpha
+        }
         p.style=Paint.Style.FILL; c.restoreToCount(saved)
     }
     fun handle(e: MotionEvent): Boolean {
         when(e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { if (!shape.contains(e.x,e.y)) return false; dragging=true; removeCallbacks(compact); expandTarget=1f; hasDragged=false; downY=e.y; downLevel=level; start(); return true }
             MotionEvent.ACTION_MOVE -> if(dragging) { if(abs(e.y-downY)>dp(3f))hasDragged=true; if(hasDragged){ target=(downLevel+(downY-e.y)/dp(174f)).coerceIn(0f,1f); level=target; velocity=0f; invalidate(); adjust(target) }; return true }
-            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> if(dragging){ dragging=false; scheduleCompact(1250L); if(!hasDragged)performClick(); return true }
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> if(dragging){ dragging=false; if(!hasDragged)performClick(); return true }
         }; return false
     }
     override fun performClick(): Boolean { super.performClick(); return true }

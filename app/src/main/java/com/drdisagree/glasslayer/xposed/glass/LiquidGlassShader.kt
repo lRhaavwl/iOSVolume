@@ -55,13 +55,13 @@ object LiquidGlassShader {
         }
 
         half4 main(float2 coord) {
-            float2 e = float2(1.0, 0.0);
-            float d = shape(coord);
-            float2 normal = float2(
-                shape(coord + e.xy) - shape(coord - e.xy),
-                shape(coord + e.yx) - shape(coord - e.yx)
-            );
-            normal = normal / max(length(normal), 0.0001);
+            // iOSVolume specialization: exact capsule SDF, avoids four extra shape evaluations per pixel.
+            float radius = min(size.x, size.y) * 0.5;
+            float2 p = coord - origin - size * 0.5;
+            float2 q = p - float2(0.0, clamp(p.y, -max(size.y * 0.5 - radius, 0.0), max(size.y * 0.5 - radius, 0.0)));
+            float dist = length(q);
+            float d = dist - radius;
+            float2 normal = q / max(dist, 0.0001);
 
             float band = clamp(1.0 + d / max(edge, 1.0), 0.0, 1.0);
             float bend = band * band * band;
@@ -77,10 +77,16 @@ object LiquidGlassShader {
             }
 
             half4 color;
-            color.r = image.eval(coord + offset * (1.0 + dispersion)).r;
-            color.g = image.eval(coord + offset).g;
-            color.b = image.eval(coord + offset * (1.0 - dispersion)).b;
-            color.a = image.eval(coord + offset).a;
+            // Broad lens magnification through the center and the original refractive rim.
+            float2 lens = coord - float2(p.x * 0.16, p.y * 0.035) + offset;
+            half4 center = image.eval(lens);
+            float blur = clamp(size.x * 0.018, 1.0, 4.0);
+            half4 softened = (image.eval(lens + float2(blur, blur)) + image.eval(lens - float2(blur, blur))) * half(0.5);
+            color = mix(center, softened, half(0.40));
+            if (band > 0.12) {
+                color.r = mix(color.r, image.eval(lens + offset * dispersion).r, half(band));
+                color.b = mix(color.b, image.eval(lens - offset * dispersion).b, half(band));
+            }
             half luma = dot(color.rgb, half3(0.2126, 0.7152, 0.0722));
             color.rgb = clamp(mix(half3(luma), color.rgb, half(saturation)), 0.0, 1.0);
             color.rgb = mix(color.rgb, half3(dim.rgb), half(dim.a));
