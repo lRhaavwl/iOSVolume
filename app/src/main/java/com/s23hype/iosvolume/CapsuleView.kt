@@ -159,6 +159,11 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         edgeUntil = SystemClock.uptimeMillis()+95L
         start()
     }
+    fun reopen(){
+        showTarget=1f
+        expandTarget=if(compactMode)0f else 1f
+        start()
+    }
     fun collapse() {
         cancelGesture()
         // Normal dismiss slides away without entering edge mode.
