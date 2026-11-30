@@ -55,10 +55,11 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     var onAdjustmentFinished: (() -> Unit)? = null
     fun isCompact():Boolean=compactMode
     fun touchInProgress():Boolean=dragging || longFired
+    fun displayedLevel():Float=level.coerceIn(0f,1f)
     fun shrinkToEdge() {
         if(showTarget==0f || compactMode)return
         compactMode=true;presses=2;expandTarget=0f
-        stretchTarget=0f;stretchUntil=0L;holdTarget=0f;shapeVelocity=0f
+        stretchTarget=0f;stretchUntil=0L;holdTarget=0f
         start()
     }
     var onLongPress: (() -> Unit)? = null
@@ -76,7 +77,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
             holdTarget=1f
             start()
-            postDelayed(openAfterHaptic,90L)
+            postDelayed(openAfterHaptic,120L)
         }
     }
     fun cancelGesture() {
@@ -124,7 +125,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun clearBackdrop() { frame = null; backgroundShader = null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
     fun open(startCompact: Boolean = false) {
-        shown = .18f; expanded = if (startCompact) 0f else .70f; showTarget = 1f
+        shown = .12f; expanded = if (startCompact) 0f else .48f; showTarget = 1f
         holdSqueeze=0f;holdTarget=0f;holdVelocity=0f
         shapeVelocity=0f; showVelocity=0f; removeCallbacks(compact)
         liquid.reset(level);waveMoving=false
@@ -208,12 +209,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             val steps = ceil(elapsed * 120f).toInt().coerceIn(1,12)
             val dt = elapsed / steps
             repeat(steps) {
-                velocity += ((target-level)*920f - velocity*51f)*dt; level += velocity*dt
-                val stiffness=if(compactMode)1050f else 740f
-                val damping=if(compactMode)55f else 42f
+                velocity += ((target-level)*610f - velocity*43f)*dt; level += velocity*dt
+                val stiffness=if(compactMode)460f else 350f
+                val damping=if(compactMode)40f else 33f
                 shapeVelocity += ((expandTarget-expanded)*stiffness - shapeVelocity*damping)*dt; expanded += shapeVelocity*dt
-                showVelocity += ((showTarget-shown)*650f - showVelocity*42f)*dt; shown += showVelocity*dt
-                stretchVelocity += ((stretchTarget-stretch)*650f - stretchVelocity*34f)*dt
+                showVelocity += ((showTarget-shown)*320f - showVelocity*31f)*dt; shown += showVelocity*dt
+                stretchVelocity += ((stretchTarget-stretch)*390f - stretchVelocity*29f)*dt
                 stretch += stretchVelocity*dt
                 edgeVelocity += ((edgePulseTarget-edgePulse)*820f-edgeVelocity*39f)*dt
                 edgePulse += edgeVelocity*dt

@@ -4,12 +4,13 @@ import android.graphics.*
 internal class SpeakerGlyph {
     private val p=Paint(Paint.ANTI_ALIAS_FLAG)
     private val body=Path().apply {
-        moveTo(-11f,-4.8f); quadTo(-12.5f,-4.8f,-12.5f,-3.1f)
-        lineTo(-12.5f,3.1f); quadTo(-12.5f,4.8f,-11f,4.8f)
-        lineTo(-7f,4.8f); lineTo(-1.1f,9.3f)
-        quadTo(1.1f,10.9f,1.1f,8.1f)
-        lineTo(1.1f,-8.1f); quadTo(1.1f,-10.9f,-1.1f,-9.3f)
-        lineTo(-7f,-4.8f); close()
+        moveTo(-11.1f,-5f)
+        cubicTo(-12.4f,-5f,-13f,-4.1f,-13f,-2.8f)
+        lineTo(-13f,2.8f);cubicTo(-13f,4.1f,-12.4f,5f,-11.1f,5f)
+        lineTo(-7.3f,5f);lineTo(-.9f,10.1f)
+        cubicTo(.6f,11.3f,2f,10.4f,2f,8.6f)
+        lineTo(2f,-8.6f);cubicTo(2f,-10.4f,.6f,-11.3f,-.9f,-10.1f)
+        lineTo(-7.3f,-5f);close()
     }
     private val cut=Path().apply {
         moveTo(-15f,-10f); lineTo(-11f,-14f); lineTo(14f,10f); lineTo(10f,14f); close()
@@ -19,10 +20,10 @@ internal class SpeakerGlyph {
         p.color=color;p.style=Paint.Style.STROKE;p.strokeWidth=2.5f;p.strokeCap=Paint.Cap.ROUND;p.strokeJoin=Paint.Join.ROUND
         when(icon){
             AudioGlyph.HEADPHONES -> {
-                c.drawArc(-11f,-12f,11f,10f,180f,180f,false,p)
-                c.drawLine(-11f,-1f,-11f,5f,p);c.drawLine(11f,-1f,11f,5f,p)
+                c.drawArc(-10.6f,-11.6f,10.6f,9.6f,180f,180f,false,p)
+                c.drawLine(-10.6f,-1f,-10.6f,4.5f,p);c.drawLine(10.6f,-1f,10.6f,4.5f,p)
                 p.style=Paint.Style.FILL
-                c.drawRoundRect(-13f,0f,-6f,11f,3f,3f,p);c.drawRoundRect(6f,0f,13f,11f,3f,3f,p)
+                c.drawRoundRect(-12.4f,-.5f,-6.2f,10.7f,2.8f,2.8f,p);c.drawRoundRect(6.2f,-.5f,12.4f,10.7f,2.8f,2.8f,p)
             }
             AudioGlyph.PHONE -> {p.style=Paint.Style.FILL;c.drawPath(handset,p)}
             AudioGlyph.BLUETOOTH -> {c.drawLine(0f,-12f,0f,12f,p);c.drawLine(0f,-12f,7f,-5f,p);c.drawLine(7f,-5f,-7f,7f,p);c.drawLine(-7f,-7f,7f,5f,p);c.drawLine(7f,5f,0f,12f,p)}
@@ -41,9 +42,9 @@ internal class SpeakerGlyph {
         val a1=((volume-.015f)/.08f).coerceIn(0f,1f)
         val a2=((volume-.28f)/.23f).coerceIn(0f,1f)
         val a3=((volume-.65f)/.24f).coerceIn(0f,1f)
-        val right=if(muted) 12f else 1.1f+6.4f*a1+4f*a2+4f*a3
+        val right=if(muted) 12.3f else 2f+5.4f*a1+4.4f*a2+4.4f*a3
         val save=c.save()
-        c.translate(x,y); c.scale(scale,scale); c.translate(-(-12.5f+right)*.5f,0f)
+        c.translate(x,y); c.scale(scale,scale); c.translate(-(-13f+right)*.5f,0f)
         p.color=color; p.style=Paint.Style.FILL
         if(muted) {
             val cs=c.save(); c.clipOutPath(cut); c.drawPath(body,p); c.restoreToCount(cs)
@@ -51,11 +52,11 @@ internal class SpeakerGlyph {
             c.drawLine(-12f,-11f,11f,11f,p)
         } else {
             c.drawPath(body,p)
-            p.style=Paint.Style.STROKE; p.strokeWidth=2.8f; p.strokeCap=Paint.Cap.ROUND
+            p.style=Paint.Style.STROKE; p.strokeWidth=2.25f; p.strokeCap=Paint.Cap.ROUND
             val alpha=Color.alpha(color)
-            p.alpha=(alpha*a1).toInt(); c.drawArc(-4f,-5f,6f,5f,-48f,96f,false,p)
-            p.alpha=(alpha*a2).toInt(); c.drawArc(-8f,-9.2f,10f,9.2f,-47f,94f,false,p)
-            p.alpha=(alpha*a3).toInt(); c.drawArc(-12f,-13.4f,14f,13.4f,-46f,92f,false,p)
+            p.alpha=(alpha*a1).toInt(); c.drawArc(-3f,-5.5f,7f,5.5f,-46f,92f,false,p)
+            p.alpha=(alpha*a2).toInt(); c.drawArc(-7.4f,-9.9f,11.4f,9.9f,-46f,92f,false,p)
+            p.alpha=(alpha*a3).toInt(); c.drawArc(-11.8f,-14.3f,15.8f,14.3f,-46f,92f,false,p)
         }
         c.restoreToCount(save)
     }

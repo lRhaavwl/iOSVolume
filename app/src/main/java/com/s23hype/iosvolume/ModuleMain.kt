@@ -467,7 +467,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         // A single press by itself dismisses the full capsule without entering edge mode.
         ownDismissAfterMixer=false
         runCatching { dialog.field("panelView").call("startDismissAnimation") }
-        main.postDelayed(finishDismiss,450L)
+        main.postDelayed(finishDismiss,650L)
     }
     private fun refreshPostMixerDismiss() {
         if(ownDismissAfterMixer && mixer==null && !closed && !closing) {
@@ -503,16 +503,41 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val target=planned()
             if(source.isEmpty) source.set(old.restingShape(volume(),px(100f)))
             source.offset((oldXY[0]-target.left).toFloat(),(oldXY[1]-target.top).toFloat())
-            view.setOrigin(source,volume())
+            view.setOrigin(source,old.displayedLevel())
             view.setAudioGlyph(routeIcon)
             mixerOriginalFlags=window?.attributes?.flags
             touchMixerTimeout()
             main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss); ownDismissAfterMixer=false
             root.addView(view,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT,Gravity.TOP or Gravity.LEFT))
             old.cancelGesture(); old.visibility=View.INVISIBLE
+            val startAt=SystemClock.uptimeMillis()
+            val gate=object:ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw():Boolean {
+                    if(closed || mixer!==view || mixerClosing) {
+                        root.viewTreeObserver.removeOnPreDrawListener(this);return true
+                    }
+                    val xy=IntArray(2);root.getLocationOnScreen(xy)
+                    val ready=kotlin.math.abs(xy[0]-target.left)<=px(5f) &&
+                        kotlin.math.abs(xy[1]-target.top)<=px(5f) &&
+                        kotlin.math.abs(view.width-target.width())<=px(5f) &&
+                        kotlin.math.abs(view.height-target.height())<=px(5f)
+                    if(!ready && SystemClock.uptimeMillis()-startAt<450L) {
+                        pinWindow();root.postInvalidateOnAnimation();return false
+                    }
+                    root.viewTreeObserver.removeOnPreDrawListener(this)
+                    if(!ready) { main.post { if(mixer===view && !closed)restoreCapsule(true) };return false }
+                    // Anchor the first visible frame to actual screen coordinates.
+                    val corrected=android.graphics.RectF(source)
+                    corrected.offset((target.left-xy[0]).toFloat(),(target.top-xy[1]).toFloat())
+                    view.setOrigin(corrected,old.displayedLevel())
+                    view.postOnAnimation { if(!closed && mixer===view && !mixerClosing)view.open() }
+                    return true
+                }
+            }
+            root.viewTreeObserver.addOnPreDrawListener(gate)
             lastPinnedAt=0L; pinWindow()
+            root.postInvalidateOnAnimation()
             resetCapture()
-            view.open()
             Log.i("iOSVolume","Glass mixer opened")
         } catch(e:Throwable) {
             Log.e("iOSVolume","Mixer initialization failed",e)
@@ -524,7 +549,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(mixerClosing || closed) return
         mixerClosing=true
         // Maintain the native timeout suppression during the short exit animation.
-        mixerDeadline=SystemClock.uptimeMillis()+1000L
+        mixerDeadline=SystemClock.uptimeMillis()+1500L
         main.removeCallbacks(mixerTimeout)
         val target=planned(true);val current=planned()
         capsule?.let { old ->

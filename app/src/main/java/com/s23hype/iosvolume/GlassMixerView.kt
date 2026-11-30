@@ -57,7 +57,7 @@ internal class GlassMixerView(
             val steps=ceil(elapsed*120f).toInt().coerceIn(1,8)
             val dt=elapsed/steps
             repeat(steps) {
-                modeVelocity += ((modeTarget-modePosition)*470f-modeVelocity*36f)*dt
+                modeVelocity += ((modeTarget-modePosition)*320f-modeVelocity*30f)*dt
                 modePosition += modeVelocity*dt
             }
             if(abs(modeTarget-modePosition)<.002f && abs(modeVelocity)<.02f) {
@@ -117,7 +117,7 @@ internal class GlassMixerView(
             for(i in levels.indices) {
                 if(clock>=stretchUntil[i])stretchTarget[i]=0f
                 repeat(steps) {
-                    stretchVelocity[i]+=((stretchTarget[i]-stretch[i])*560f-stretchVelocity[i]*31f)*step
+                    stretchVelocity[i]+=((stretchTarget[i]-stretch[i])*390f-stretchVelocity[i]*28f)*step
                     stretch[i]+=stretchVelocity[i]*step
                 }
                 if(abs(stretch[i]-stretchTarget[i])>.002f || abs(stretchVelocity[i])>.02f || stretchTarget[i]!=0f) moving=true
@@ -218,13 +218,13 @@ internal class GlassMixerView(
         crop.set(rect); sx=x; sy=y; shaderDirty=true
         glassSurface.postInvalidateOnAnimation()
     }
-    fun open() { animateTo(1f,390L,true,null) }
-    fun closeAnimated(done:()->Unit) { active=-1; animateTo(0f,350L,false,done) }
+    fun open() { animateTo(1f,620L,true,null) }
+    fun closeAnimated(done:()->Unit) { active=-1; animateTo(0f,520L,false,done) }
     private fun animateTo(to:Float,ms:Long,opening:Boolean,done:(()->Unit)?) {
         animator?.removeAllListeners(); animator?.cancel()
         animator=ValueAnimator.ofFloat(progress,to).apply {
             duration=ms
-            interpolator=if(opening) android.view.animation.PathInterpolator(.16f,1f,.30f,1f) else android.view.animation.PathInterpolator(.45f,0f,.35f,1f)
+            interpolator=if(opening) android.view.animation.PathInterpolator(.22f,.65f,.24f,1f) else android.view.animation.PathInterpolator(.30f,.0f,.25f,1f)
             addUpdateListener { progress=it.animatedValue as Float; glassSurface.postInvalidateOnAnimation(); postInvalidateOnAnimation() }
             if(done!=null) addListener(object:android.animation.AnimatorListenerAdapter(){
                 override fun onAnimationEnd(animation:android.animation.Animator) { if(!disposed) done() }
@@ -350,7 +350,8 @@ internal class GlassMixerView(
         c.clipPath(path)
         for(i in rows.indices) {
             val order=if(right && i<4) 3-i else i
-            val appear=if(i==0)1f else ((a-.20f-order*.055f)/(.70f-order*.055f)).coerceIn(0f,1f)
+            val reveal=((a-.14f-order*.06f)/(.78f-order*.06f)).coerceIn(0f,1f)
+            val appear=if(i==0)1f else reveal*reveal*(3f-2f*reveal)
             if(appear<.01f)continue
             val source=if(originSet)originCapsule else rows[0]
             if(i==0) {
@@ -364,7 +365,7 @@ internal class GlassMixerView(
                 drawTrack.set(tracks[i]);drawTrack.offset(offset,rise)
             }
             val r=drawRow;val tr=drawTrack
-            val elastic=stretch[i].coerceIn(-1.1f,1.1f)
+            val elastic=stretch[i].coerceIn(-1.1f,1.1f)*a
             if(i<4) {
                 // Anchor opposite cap, preserve real pill geometry and icon alignment.
                 r.top-=dp(9f)*max(elastic,0f)
@@ -393,15 +394,15 @@ internal class GlassMixerView(
                 c.drawPath(fillPath,p)
                 liquid[i].particles(c,r,f,motionStyle,appear)
                 c.restoreToCount(clipped)
-                p.style=Paint.Style.STROKE;p.strokeWidth=dp(.6f);p.color=Color.argb((appear*75).toInt(),225,225,230)
+                p.style=Paint.Style.STROKE;p.strokeWidth=dp(.6f);p.color=Color.argb((appear*75*(if(i==0)a else 1f)).toInt(),225,225,230)
                 c.drawRoundRect(r,rad,rad,p);p.style=Paint.Style.FILL
                 val iy=if(i==0)mix(r.bottom-r.height()*.19f,r.bottom-r.width()*.49f,a) else r.bottom-r.width()*.49f
                 // Draw the symbol in both clipped regions for correct contrast at any volume.
                 val save=c.save();path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
                 if(f<.999f){val top=c.save();c.clipOutPath(fillPath)
-                    drawIcon(c,i,r.centerX(),iy,if(i==0 && cyan && a<.5f)Color.argb(alpha,0,185,215) else Color.argb(alpha,242,242,245),if(i==0)mix(1.16f,1f,a) else 1f);c.restoreToCount(top)}
+                    drawIcon(c,i,r.centerX(),iy,if(i==0 && cyan)Color.argb(alpha,0,185,215) else Color.argb(alpha,242,242,245),if(i==0)mix(.84f/.72f,1f,a) else 1f);c.restoreToCount(top)}
                 if(f>.001f){val low=c.save();c.clipPath(fillPath)
-                    drawIcon(c,i,r.centerX(),iy,if(i==0 && cyan && a<.5f)Color.argb(alpha,0,185,215) else Color.argb(alpha,72,72,77),if(i==0)mix(1.16f,1f,a) else 1f);c.restoreToCount(low)}
+                    drawIcon(c,i,r.centerX(),iy,if(i==0 && cyan)Color.argb(alpha,0,185,215) else Color.argb(alpha,72,72,77),if(i==0)mix(.84f/.72f,1f,a) else 1f);c.restoreToCount(low)}
                 c.restoreToCount(save)
             } else {
                 // No separate card around System; the icon, label and track sit on the parent glass.
@@ -415,7 +416,8 @@ internal class GlassMixerView(
             }
         }
         // One moving circular selection; no separate tiles and no visible slider track.
-        val modeAlpha=((a-.48f)/.52f).coerceIn(0f,1f)
+        val modeReveal=((a-.43f)/.57f).coerceIn(0f,1f)
+        val modeAlpha=modeReveal*modeReveal*(3f-2f*modeReveal)
         val selectX=modeCells[0].centerX()+modePosition.coerceIn(-.06f,2.06f)*modeCells[0].width()+animationOffset
         val iconY=modeRow.top+dp(17f)
         val circleR=dp(16f).coerceAtMost(modeCells[0].width()*.37f)
@@ -449,7 +451,7 @@ internal class GlassMixerView(
         iconPath.reset()
         when(i) {
             1,5,7 -> {
-                if(i==7){val cut=c.save();c.clipOutRect(-9f,-2f,9f,1f);drawBell(c);c.restoreToCount(cut);p.style=Paint.Style.STROKE;p.strokeWidth=2.3f;c.drawLine(-8f,-9f,8f,9f,p)}
+                if(i==7){val cut=c.save();c.rotate(43f);c.clipOutRect(-1.9f,-15f,1.9f,15f);c.rotate(-43f);drawBell(c);c.restoreToCount(cut);p.style=Paint.Style.STROKE;p.strokeWidth=2.1f;c.drawLine(-8f,-9f,8f,9f,p)}
                 else drawBell(c)
             }
             2 -> {
