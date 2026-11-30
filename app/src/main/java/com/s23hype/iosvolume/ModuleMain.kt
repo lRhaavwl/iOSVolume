@@ -238,10 +238,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val minimum=runCatching {audio.getStreamMinVolume(stream)}.getOrDefault(if(VolumeRoute.isCall(stream))1 else 0)
         activeAudioStream=stream;maxVolume=max;minVolume=minimum.coerceIn(0,max)
         lastObserved=-1;routeAt=0L
-        routeIcon=if(VolumeRoute.isCall(stream))AudioGlyph.PHONE else AudioGlyph.SPEAKER
+        routeIcon=when {stream==VolumeRoute.SCO -> AudioGlyph.BLUETOOTH;VolumeRoute.isCall(stream) -> AudioGlyph.PHONE;else -> AudioGlyph.SPEAKER}
         capsule?.cancelGesture()
         capsule?.setAudioGlyph(routeIcon,VolumeRoute.isCall(stream))
-        if(mixer!=null && VolumeRoute.isCall(stream))restoreCapsule(true)
+        mixer?.setPrimaryStream(stream)
+        mixer?.setAudioGlyph(routeIcon)
         refreshRoute(true)
         return true
     }
@@ -387,8 +388,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             haveCachedSettings=true
             main.post {
                 if (closed || id != settingsSerial) return@post
-                val moved = next.right != settings.right || next.height != settings.height
-                settings = next;settingsLoaded=true
+                val applied=if(mixer!=null) next.copy(right=settings.right,height=settings.height) else next
+                val moved = applied.right != settings.right || applied.height != settings.height
+                settings = applied;settingsLoaded=true
                 if (installed) {
                     capsule?.setStyle(settings)
                     mixer?.setMotion(settings.motion)
@@ -431,6 +433,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         }
         true
     }
+    private var entranceStarted=false
     private val initialPosition=ViewTreeObserver.OnPreDrawListener {
         if(closed || committed) true else {
             val root=decor
@@ -442,6 +445,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     kotlin.math.abs(root.width-target.width())<=px(8f) &&
                     kotlin.math.abs(root.height-target.height())<=px(12f)
                 if(!ready)root.postInvalidateOnAnimation()
+                else if(!entranceStarted){
+                    entranceStarted=true
+                    capsule?.open(settings.thinFirst || subsequentKey)
+                }
                 ready
             }
         }
@@ -477,7 +484,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             main.postDelayed(postMixerDismiss,delay)
         }
     }
-    private fun mixerAllowed() = !VolumeRoute.isCall(activeAudioStream) && !keyguard.isKeyguardLocked &&
+    private fun mixerAllowed() = VolumeRoute.supported(activeAudioStream) && !keyguard.isKeyguardLocked &&
         dialog.context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
     fun keepMixerOpen(): Boolean = !closed && !closing &&
         (if(mixer!=null) mixerAllowed() && SystemClock.uptimeMillis()<mixerDeadline else ownDismissAfterMixer && mediaOnly())
@@ -496,7 +503,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val old=capsule ?: return
         try {
             val view=GlassMixerView(dialog.context,audio,settings.right,settings.cyan,
-                { touchMixerTimeout() },{ closeMixer() },settings.motion)
+                { touchMixerTimeout() },{ closeMixer() },settings.motion,activeAudioStream)
             val source=old.currentShape()
             val oldXY=IntArray(2);old.getLocationOnScreen(oldXY)
             mixer=view; mixerClosing=false; ignoreOpeningTouch=fromTouch
@@ -622,13 +629,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun panelStream():Int {
         val panel=dialog.field("panelView") ?: return -1
         val nativeState=panel.field("panelState")
-        return (latestState.call("getActiveStream") as? Int)?.takeIf{it>=0}
-            ?: (nativeState.call("getActiveStream") as? Int)?.takeIf{it>=0}
-            ?: (panel.field("activeStream") as? Int) ?: -1
+        return (nativeState.call("getActiveStream") as? Int)?.takeIf{it>=0}
+            ?: (panel.field("activeStream") as? Int)?.takeIf{it>=0}
+            ?: (latestState.call("getActiveStream") as? Int)?.takeIf{it>=0} ?: -1
     }
     private fun mediaOnly(): Boolean {
         val panel=dialog.field("panelView") ?: return false
-        val state=latestState ?: panel.field("panelState") ?: return false
+        val state=panel.field("panelState") ?: latestState ?: return false
         val active=panelStream()
         if(!VolumeRoute.supported(active) || keyguard.isKeyguardLocked)return false
         if(state.call("isExpanded")==true || state.call("isDualAudio")==true || panel.field("isDualViewEnabled")==true || panel.field("isLockscreen")==true)return false
@@ -889,8 +896,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         root.alpha=1f
         if (oldBlurRadius != null) w.setBackgroundBlurRadius(0)
         main.postDelayed(readinessTimeout, 650L)
-        v.open(settings.thinFirst)
-        if(subsequentKey && !settings.thinFirst)v.shrinkToEdge()
+        // The pre-draw gate starts the entrance only after the actual window reaches its chosen edge.
+        root.postInvalidateOnAnimation()
         main.post(sampleVolume)
     }
     private fun confirmFrame() {

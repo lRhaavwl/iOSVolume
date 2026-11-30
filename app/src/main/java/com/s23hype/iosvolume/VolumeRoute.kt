@@ -7,32 +7,36 @@ import android.media.AudioManager
 internal enum class AudioGlyph { SPEAKER, HEADPHONES, PHONE, BLUETOOTH }
 
 internal object VolumeRoute {
-    // Bluetooth SCO is a legacy Samsung/Android stream identifier.
     const val SCO = 6
     fun supported(stream:Int)=stream==AudioManager.STREAM_MUSIC || isCall(stream)
     fun isCall(stream:Int)=stream==AudioManager.STREAM_VOICE_CALL || stream==SCO
     private val media=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+    private val voice=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+    private val streamDevices by lazy {
+        runCatching { AudioManager::class.java.getMethod("getDevicesForStream",Int::class.javaPrimitiveType) }.getOrNull()
+    }
     fun icon(audio:AudioManager,stream:Int):AudioGlyph {
         val call=isCall(stream)
         val fallback=if(call) AudioGlyph.PHONE else AudioGlyph.SPEAKER
         val devices=runCatching {
-            if(call) listOfNotNull(audio.communicationDevice)
+            if(call) listOfNotNull(audio.communicationDevice).ifEmpty{audio.getAudioDevicesForAttributes(voice)}
             else audio.getAudioDevicesForAttributes(media)
         }.getOrDefault(emptyList())
         for(device in devices) {
             when(device.type) {
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO,AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                AudioDeviceInfo.TYPE_BLE_HEADSET,AudioDeviceInfo.TYPE_BLE_SPEAKER,
+                AudioDeviceInfo.TYPE_BLE_BROADCAST,AudioDeviceInfo.TYPE_HEARING_AID -> return AudioGlyph.BLUETOOTH
                 AudioDeviceInfo.TYPE_WIRED_HEADSET,AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                AudioDeviceInfo.TYPE_USB_HEADSET,AudioDeviceInfo.TYPE_BLE_HEADSET,
-                AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> return AudioGlyph.HEADPHONES
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> {
-                    // Android groups many classic Bluetooth sinks under A2DP.
-                    val name=device.productName.toString().lowercase(java.util.Locale.ROOT)
-                    return if(listOf("speaker","soundbar"," car","stereo").any{name.contains(it)}) AudioGlyph.BLUETOOTH else AudioGlyph.HEADPHONES
-                }
-                AudioDeviceInfo.TYPE_BLE_SPEAKER -> return AudioGlyph.BLUETOOTH
-                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> if(call)return AudioGlyph.SPEAKER
+                AudioDeviceInfo.TYPE_USB_HEADSET -> return AudioGlyph.HEADPHONES
             }
         }
-        return if(stream==SCO && devices.isEmpty())AudioGlyph.HEADPHONES else fallback
+        // Some vendor versions expose routed devices through the legacy stream mask.
+        // Never use all connected devices, since connection does not imply routing.
+        val mask=runCatching { streamDevices?.invoke(audio,stream) as? Int ?: 0 }.getOrDefault(0)
+        if(stream==SCO || mask and 0x3f0 != 0)return AudioGlyph.BLUETOOTH
+        if(mask and 0x0400000c != 0)return AudioGlyph.HEADPHONES
+        // Speakerphone is still a call-volume control, so keep the handset symbol.
+        return fallback
     }
 }

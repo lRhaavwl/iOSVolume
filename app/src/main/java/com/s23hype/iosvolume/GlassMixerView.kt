@@ -15,12 +15,12 @@ import kotlin.math.*
 /** Separate mixer renderer. No changes to the ordinary capsule draw path. */
 internal class GlassMixerView(
     context:Context, private val audio:AudioManager, private val right:Boolean,
-    private val cyan:Boolean, private val activity:()->Unit, private val close:()->Unit, private var motionStyle:Int=1
+    private val cyan:Boolean, private val activity:()->Unit, private val close:()->Unit, private var motionStyle:Int=1, primaryStream:Int=AudioManager.STREAM_MUSIC
 ):android.widget.FrameLayout(context) {
     private val d=resources.displayMetrics.density
     private fun dp(v:Float)=v*d
-    private val names=arrayOf("Media","Ringtone","Alarm","Notifications","System")
-    private val streams=intArrayOf(AudioManager.STREAM_MUSIC,AudioManager.STREAM_RING,AudioManager.STREAM_ALARM,AudioManager.STREAM_NOTIFICATION,AudioManager.STREAM_SYSTEM)
+    private val names=arrayOf(if(VolumeRoute.isCall(primaryStream))"Call" else "Media","Ringtone","Alarm","Notifications","System")
+    private val streams=intArrayOf(primaryStream,AudioManager.STREAM_RING,AudioManager.STREAM_ALARM,AudioManager.STREAM_NOTIFICATION,AudioManager.STREAM_SYSTEM)
     private val levels=FloatArray(streams.size)
     private val maxima=IntArray(streams.size)
     private val minima=IntArray(streams.size)
@@ -180,13 +180,31 @@ internal class GlassMixerView(
         glassSurface.setLayerType(View.LAYER_TYPE_HARDWARE,null)
         glassSurface.importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(glassSurface,android.widget.FrameLayout.LayoutParams(-1,-1))
-        isClickable=true; contentDescription="Sound mixer: media, ringtone, notifications, alarm, system"
+        isClickable=true; updateDescription()
         runCatching { View::class.java.getMethod("setRequestedFrameRate",Float::class.javaPrimitiveType).invoke(this,120f) }
         for(i in streams.indices) {
             maxima[i]=runCatching { audio.getStreamMaxVolume(streams[i]) }.getOrDefault(1).coerceAtLeast(1)
             minima[i]=runCatching { audio.getStreamMinVolume(streams[i]) }.getOrDefault(0).coerceIn(0,maxima[i])
         }
         refreshLevels(true)
+    }
+    private fun updateDescription(){
+        contentDescription="Sound mixer: "+names.joinToString(", ")
+    }
+    fun setPrimaryStream(stream:Int){
+        if(!VolumeRoute.supported(stream) || streams[0]==stream)return
+        val max=runCatching{audio.getStreamMaxVolume(stream)}.getOrDefault(0)
+        if(max<=0)return
+        if(active==0)active=-1
+        lastWritten=-1;lastTouchFraction=Float.NaN
+        streams[0]=stream
+        names[0]=if(VolumeRoute.isCall(stream))"Call" else "Media"
+        maxima[0]=max
+        minima[0]=runCatching{audio.getStreamMinVolume(stream)}.getOrDefault(if(VolumeRoute.isCall(stream))1 else 0).coerceIn(0,max)
+        val level=runCatching{audio.getStreamVolume(stream)}.getOrDefault(minima[0]).toFloat()/max
+        levels[0]=level;drawn[0]=level;liquid[0].reset(level)
+        stretch[0]=0f;stretchVelocity[0]=0f;stretchTarget[0]=0f;stretchUntil[0]=0L
+        updateDescription();invalidate()
     }
     fun refreshLevels(force:Boolean=false) {
         val now=android.os.SystemClock.uptimeMillis()
@@ -251,7 +269,7 @@ internal class GlassMixerView(
         val sliderBottom=bottom-modeH-systemH-gap*2
         val w=(right-left-gap*3)/4f
         for(i in 0..3) {
-            val x=left+i*(w+gap)
+            val x=left+(if(this.right)3-i else i)*(w+gap)
             rows[i].set(x,top,x+w,sliderBottom)
             tracks[i].set(rows[i])
         }
@@ -349,7 +367,7 @@ internal class GlassMixerView(
         path.reset();path.addRoundRect(drawBox,corner,corner,Path.Direction.CW)
         c.clipPath(path)
         for(i in rows.indices) {
-            val order=if(right && i<4) 3-i else i
+            val order=i
             val reveal=((a-.14f-order*.06f)/(.78f-order*.06f)).coerceIn(0f,1f)
             val appear=if(i==0)1f else reveal*reveal*(3f-2f*reveal)
             if(appear<.01f)continue
