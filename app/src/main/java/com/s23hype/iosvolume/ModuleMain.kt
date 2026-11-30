@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
+import android.database.ContentObserver
 import android.view.ViewTreeObserver
 import android.util.Log
 import android.view.Gravity
@@ -100,6 +101,45 @@ private class VolumeSession(private val dialog: Dialog) {
     private var startedAt = 0L
     private var oldPadding: IntArray? = null
     private var lastObserved = -1
+    private var settings = VolumeSettings()
+    private var settingsReady = false
+    private var observerRegistered = false
+    private var settingsSerial = 0
+    private val settingsObserver = object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) { loadSettings() }
+    }
+    private fun loadSettings() {
+        if (closed) return
+        val id = ++settingsSerial
+        worker.post {
+            val next = VolumeSettings.read(dialog.context)
+            main.post {
+                if (closed || id != settingsSerial) return@post
+                val moved = next.right != settings.right || next.height != settings.height
+                settings = next; settingsReady = true
+                if (installed) {
+                    capsule?.setStyle(settings)
+                    if (moved) reposition()
+                } else { main.removeCallbacks(prepare); main.post(prepare) }
+            }
+        }
+    }
+    private fun reposition() {
+        val w = window ?: return
+        val target = planned()
+        val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+        serial++; pending = false; hasBackdrop = false; misses = 0
+        main.removeCallbacks(tick)
+        capsule?.clearBackdrop()
+        try {
+            w.attributes = WindowManager.LayoutParams().apply {
+                copyFrom(w.attributes)
+                gravity = Gravity.TOP or Gravity.LEFT
+                x = target.left-bounds.left; y = target.top-bounds.top
+            }
+            if (committed) main.postDelayed(tick, 90L)
+        } catch (e: Throwable) { Log.e("iOSVolume", "Position update failed", e); close() }
+    }
     private val prepare = Runnable { preparePanel() }
     private val sampleVolume = object : Runnable {
         override fun run() {
@@ -133,10 +173,16 @@ private class VolumeSession(private val dialog: Dialog) {
     }
     fun begin() {
         startedAt = SystemClock.uptimeMillis()
+        runCatching {
+            dialog.context.contentResolver.registerContentObserver(VolumeSettings.URI, false, settingsObserver)
+            observerRegistered = true
+        }
+        loadSettings()
         main.post(prepare)
     }
     private fun preparePanel() {
         if (closed || installed) return
+        if (!settingsReady && SystemClock.uptimeMillis()-startedAt < 180L) { main.postDelayed(prepare, 16L); return }
         try {
             val root = window?.decorView as? FrameLayout
             if (dialog.isShowing && mediaOnly() && root != null && root.isAttachedToWindow && root.width > 0 && root.height > 0) {
@@ -172,8 +218,11 @@ private class VolumeSession(private val dialog: Dialog) {
     }
     private fun planned(): Rect {
         val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
-        val top = bounds.top + (bounds.height() * .20f).toInt()
-        return Rect(bounds.left, top, bounds.left + px(100f), top + px(230f))
+        val minY = px(36f).coerceAtMost((bounds.height()-px(230f)).coerceAtLeast(0))
+        val maxY = (bounds.height()-px(230f)-px(24f)).coerceAtLeast(minY)
+        val top = bounds.top + (minY+(maxY-minY)*settings.height).toInt()
+        val left = if (settings.right) bounds.right-px(100f) else bounds.left
+        return Rect(left, top, left+px(100f), top+px(230f))
     }
     private fun capture() {
         if (closed || closing || pending || !committed) return
@@ -229,6 +278,7 @@ private class VolumeSession(private val dialog: Dialog) {
     private fun install(root: FrameLayout) {
         val w = window ?: error("No volume window")
         val v = CapsuleView(dialog.context, volume(), ::adjust, ::close, ::confirmFrame)
+        v.setStyle(settings)
         oldAttrs = WindowManager.LayoutParams().apply { copyFrom(w.attributes) }
         oldBackground = root.background
         oldElevation = root.elevation
@@ -246,7 +296,9 @@ private class VolumeSession(private val dialog: Dialog) {
         w.attributes = WindowManager.LayoutParams().apply {
             copyFrom(w.attributes)
             gravity = Gravity.TOP or Gravity.LEFT
-            x = 0; y = planned().top; width = px(100f); height = px(230f)
+            val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+            val target = planned()
+            x = target.left-bounds.left; y = target.top-bounds.top; width = px(100f); height = px(230f)
             dimAmount = 0f
             flags = flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
             setBlurBehindRadius(0)
@@ -279,6 +331,7 @@ private class VolumeSession(private val dialog: Dialog) {
             root.clipToOutline = false
             root.setPadding(0, 0, 0, 0)
             committed = true
+            v.markHandedOff()
             suppressNative()
             root.viewTreeObserver.addOnPreDrawListener(hideStock)
             main.removeCallbacks(readinessTimeout)
@@ -318,6 +371,8 @@ private class VolumeSession(private val dialog: Dialog) {
     fun close() {
         if (closed) return
         closed = true; pending = false; serial++; main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume)
+        if (observerRegistered) runCatching { dialog.context.contentResolver.unregisterContentObserver(settingsObserver) }
+        observerRegistered = false; settingsSerial++
         runCatching { decor?.viewTreeObserver?.removeOnPreDrawListener(hideStock) }
         capsule?.dispose(); capsule?.let { decor?.removeView(it) }; capsule = null
         originals.forEach { (v, state) -> v.alpha = state.alpha; v.visibility = state.visibility }; originals.clear()

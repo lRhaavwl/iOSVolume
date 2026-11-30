@@ -1,16 +1,98 @@
 package com.s23hype.iosvolume
+
 import android.app.Activity
 import android.os.Bundle
-import android.graphics.Color
-import android.widget.TextView
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.*
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.*
+
 class MainActivity : Activity() {
+    private lateinit var preview: PositionPreview
+    private lateinit var left: Button
+    private lateinit var right: Button
+    private lateinit var height: SeekBar
+    private lateinit var cyan: Switch
+    private var state = VolumeSettings()
+    private var updating = false
+    private fun dp(v: Int) = (v*resources.displayMetrics.density+.5f).toInt()
+    private fun update(next: VolumeSettings) {
+        state=next
+        VolumeSettings.save(this,state)
+        render()
+    }
+    private fun render() {
+        updating=true
+        left.alpha=if(state.right) .55f else 1f
+        right.alpha=if(state.right) 1f else .55f
+        height.progress=(state.height*100).toInt()
+        cyan.isChecked=state.cyan
+        preview.state=state; preview.invalidate()
+        updating=false
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val text = TextView(this).apply {
-            setBackgroundColor(Color.BLACK); setTextColor(Color.WHITE); textSize = 17f; gravity = Gravity.CENTER
-            text = "iOSVolume\n\nEnable in LSPosed (System UI only).\nRestart System UI once.\nPress a volume key to test.\n\nExperimental · media volume only\n\nMade by s23_hype\nGlass engine: GlassLayer / drdisagree"
-        }
-        setContentView(text)
+        state=VolumeSettings.local(this)
+        window.statusBarColor=Color.BLACK; window.navigationBarColor=Color.BLACK
+        val scroll=ScrollView(this)
+        val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(22),dp(36),dp(22),dp(24)); setBackgroundColor(Color.BLACK) }
+        fun text(t: String, size: Float, color: Int=Color.WHITE): TextView = TextView(this).apply { text=t; textSize=size; setTextColor(color) }
+        body.addView(text("iOSVolume",30f))
+        body.addView(text("Position",17f))
+        preview=PositionPreview(this) { update(it) }
+        body.addView(preview,LinearLayout.LayoutParams(-1,dp(270)))
+        body.addView(text("Drag the capsule to either edge and choose its height.",13f,0xffaaaaaa.toInt()))
+        val row=LinearLayout(this)
+        left=Button(this).apply { text="Left"; setOnClickListener { update(state.copy(right=false)) } }
+        right=Button(this).apply { text="Right"; setOnClickListener { update(state.copy(right=true)) } }
+        row.addView(left,LinearLayout.LayoutParams(0,dp(52),1f)); row.addView(right,LinearLayout.LayoutParams(0,dp(52),1f)); body.addView(row)
+        body.addView(text("Vertical position",16f))
+        height=SeekBar(this).apply { max=100; contentDescription="Vertical position"; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean) { if(fromUser&&!updating) update(state.copy(height=progress/100f)) }
+            override fun onStartTrackingTouch(bar:SeekBar?) {}
+            override fun onStopTrackingTouch(bar:SeekBar?) {}
+        }) }
+        body.addView(height)
+        cyan=Switch(this).apply { text="Cyan speaker icon"; setTextColor(Color.WHITE); setOnCheckedChangeListener { _,checked -> if(!updating) update(state.copy(cyan=checked)) } }
+        body.addView(cyan)
+        body.addView(text("Changes apply live. Enable System UI in LSPosed once to activate the module.",13f,0xffaaaaaa.toInt()))
+        body.addView(text("Made by s23_hype · GlassLayer / drdisagree",12f,0xff888888.toInt()))
+        scroll.addView(body); setContentView(scroll); render()
     }
+}
+private class PositionPreview(context: Context, val changed:(VolumeSettings)->Unit):View(context) {
+    var state=VolumeSettings()
+    private val p=Paint(Paint.ANTI_ALIAS_FLAG)
+    private val phone=RectF()
+    private val capsule=RectF()
+    private val clip=Path()
+    override fun onDraw(c: Canvas) {
+        val h=height*.94f; val w=h*.48f
+        phone.set(width/2f-w/2f,height*.03f,width/2f+w/2f,height*.03f+h)
+        val radius=w*.12f
+        p.color=0xff25272d.toInt(); c.drawRoundRect(phone,radius,radius,p)
+        val barW=w*.15f; val barH=h*.25f
+        val x=if(state.right) phone.right-barW-w*.035f else phone.left+w*.035f
+        val top=phone.top+h*.065f+(h*.83f-barH)*state.height
+        capsule.set(x,top,x+barW,top+barH)
+        p.color=0xff65666a.toInt(); c.drawRoundRect(capsule,barW/2,barW/2,p)
+        clip.reset(); clip.addRoundRect(capsule,barW/2,barW/2,Path.Direction.CW)
+        val save=c.save(); c.clipPath(clip); p.color=Color.WHITE; c.drawRect(x,top+barH*.48f,x+barW,top+barH,p); c.restoreToCount(save)
+        p.color=if(state.cyan) 0xff00bed7.toInt() else 0xff777777.toInt()
+        c.drawCircle(capsule.centerX(),capsule.bottom-barW*.57f,barW*.12f,p)
+    }
+    override fun onTouchEvent(e: MotionEvent):Boolean {
+        if(e.actionMasked==MotionEvent.ACTION_DOWN || e.actionMasked==MotionEvent.ACTION_MOVE) {
+            parent.requestDisallowInterceptTouchEvent(true)
+            val h=phone.height()
+            if(h>0) changed(state.copy(right=e.x>phone.centerX(),height=((e.y-phone.top-h*.065f-h*.125f)/(h*.58f)).coerceIn(0f,1f)))
+            return true
+        }
+        if(e.actionMasked==MotionEvent.ACTION_UP || e.actionMasked==MotionEvent.ACTION_CANCEL) { parent.requestDisallowInterceptTouchEvent(false); performClick(); return true }
+        return true
+    }
+    override fun performClick(): Boolean { super.performClick(); return true }
 }

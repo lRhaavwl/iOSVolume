@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
  <application android:label="iOSVolume" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
+  <provider android:name=".SettingsProvider" android:authorities="com.s23hype.iosvolume.settings" android:exported="true" android:grantUriPermissions="false"/>
   <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
  </application>
 </manifest>

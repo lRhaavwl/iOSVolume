@@ -29,7 +29,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var backdropDirty = true
     private var rimShader: LinearGradient? = null
     private var readyPosted = false
-    private val labelFace = Typeface.create("sans-serif-medium",Typeface.NORMAL)
+    private var rightSide = false
+    private var cyan = false
+    private var compactMode = false
+    private var presses = 1
+    private var lastPress = 0L
+    private var handedOff = false
     private var shown = 0f
     private var showTarget = 1f
     private var expanded = 0f
@@ -61,8 +66,14 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         backdropDirty = true
         invalidate()
     }
+    fun setStyle(settings: VolumeSettings) {
+        rightSide = settings.right; cyan = settings.cyan; invalidate()
+    }
+    fun clearBackdrop() { frame = null; backgroundShader = null; backdropDirty = true; invalidate() }
+    fun markHandedOff() { handedOff = true }
     fun open() {
-        shown = .80f; expanded = 0f; showTarget = 1f; expandTarget = 1f
+        shown = .80f; expanded = .25f; showTarget = 1f; expandTarget = 1f
+        compactMode = false; presses = 1; lastPress = SystemClock.uptimeMillis()
         stretch = 0f; stretchVelocity = 0f; stretchTarget = 0f; stretchUntil = 0L
         start()
     }
@@ -75,7 +86,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         if (dragging || abs(v-target) < .001f) return
         val next = v.coerceIn(0f,1f)
         val delta = next - target
-        target = next; showTarget = 1f; expandTarget = 1f
+        target = next; showTarget = 1f
+        val now = SystemClock.uptimeMillis()
+        presses = if (now-lastPress <= 900L) presses+1 else 1
+        lastPress = now
+        if (presses >= 3) compactMode = true
+        expandTarget = if (compactMode) 0f else 1f
         val amount = if ((next >= .999f && delta > 0f) || (next <= .001f && delta < 0f)) .96f else (.43f + abs(delta)*1.5f).coerceAtMost(.80f)
         stretchTarget = if (delta > 0f) amount else -amount
         stretchUntil = SystemClock.uptimeMillis() + 145L
@@ -109,7 +125,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (broken) return
-        try { drawCapsule(canvas); if (!readyPosted && shown >= .32f && width >= dp(76f) && height >= dp(205f)) { readyPosted = true; post { frameReady(); readyPosted = false } } } catch (e: Throwable) { broken = true; android.util.Log.e("iOSVolume", "Glass shader failed", e); post { failure() } }
+        try { drawCapsule(canvas); if (!handedOff && !readyPosted && shown >= .32f && width >= dp(76f) && height >= dp(205f)) { readyPosted = true; post { frameReady(); readyPosted = false } } } catch (e: Throwable) { broken = true; android.util.Log.e("iOSVolume", "Glass shader failed", e); post { failure() } }
     }
     private fun drawCapsule(c: Canvas) {
         check(c.isHardwareAccelerated)
@@ -120,11 +136,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         // as volume changes and the body expands horizontally from its center.
         val progress = level.coerceIn(0f,1f)
         val expansion = t.coerceIn(0f,1f)
-        val w = dp(lerp(46f,58f,t) - 1.4f*abs(elastic)) * lerp(.94f,1f,vis)
-        val baseH = dp(lerp(142f,166f,t) + 7f*progress*expansion)
-        val centerX = dp(43f) - (1f-vis)*dp(4f)
-        val bottom = dp(198f + 2f*max(-elastic,0f))
-        val top = bottom-baseH-dp(12f)*max(elastic,0f)+dp(5f)*max(-elastic,0f)
+        val w = dp(lerp(9f,58f,t) - 1.4f*abs(elastic)*expansion) * lerp(.85f,1f,vis)
+        val baseH = dp(lerp(110f,166f,t) + 7f*progress*expansion)
+        val fromEdge = dp(lerp(5f,43f,t)) - (1f-vis)*dp(5f)
+        val centerX = if (rightSide) width-fromEdge else fromEdge
+        val bottom = dp(198f + 2f*max(-elastic,0f)*expansion)
+        val top = bottom-baseH-dp(12f)*max(elastic,0f)*expansion+dp(5f)*max(-elastic,0f)*expansion
         shape.set(centerX-w*.5f,top,centerX+w*.5f,bottom)
         val h = shape.height()
         val radius = w*.5f
@@ -166,14 +183,14 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         p.color=Color.WHITE; p.shader=rimShader; p.alpha=(vis*255).toInt()
         c.drawRoundRect(shape,radius,radius,p); p.shader=null; p.style=Paint.Style.FILL
         lastShape.set(shape)
-        if (vis>.01f) {
-            val a=vis
-            val centerX=shape.centerX(); val centerY=shape.bottom-h*.17f
-            p.color=if (fillTop < centerY-dp(9f)) Color.argb((a*175).toInt(),87,86,84) else Color.argb((a*155).toInt(),238,237,229)
-            drawSpeaker(c,centerX,centerY,dp(.82f)*lerp(.83f,1f,t.coerceIn(0f,1f)),level)
-            val labelAlpha = ((t-.18f)/.82f).coerceIn(0f,1f)*vis
-            p.color=Color.argb((labelAlpha*245).toInt(),255,255,255); p.textSize=dp(13.4f); p.typeface=labelFace; p.textAlign=Paint.Align.CENTER
-            c.drawText("Volume",centerX,max(dp(13.8f),shape.top-dp(8f)),p)
+        if (expansion>.35f && vis>.01f) {
+            val a=vis*((expansion-.35f)/.65f).coerceIn(0f,1f)
+            val centerX=shape.centerX()
+            val centerY=shape.bottom-h*.22f
+            val inFill=((centerY-fillTop)/dp(18f)+.5f).coerceIn(0f,1f)
+            p.color=if (cyan) Color.argb((a*245).toInt(),0,185,215)
+                else Color.argb((a*205).toInt(),lerp(238f,87f,inFill).toInt(),lerp(237f,86f,inFill).toInt(),lerp(229f,84f,inFill).toInt())
+            drawSpeaker(c,centerX,centerY,dp(.72f)*lerp(.83f,1f,expansion),level)
         }
     }
     private fun drawSpeaker(c: Canvas,x: Float,y: Float,s: Float,v: Float) {
@@ -195,7 +212,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     }
     fun handle(e: MotionEvent): Boolean {
         when(e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { if (!shape.contains(e.x,e.y)) return false; dragging=true; removeCallbacks(compact); expandTarget=1f; hasDragged=false; downY=e.y; downLevel=level; start(); return true }
+            MotionEvent.ACTION_DOWN -> { if (!(shape.contains(e.x,e.y) || (compactMode && e.y >= shape.top-dp(8f) && e.y <= shape.bottom+dp(8f) && abs(e.x-shape.centerX()) <= dp(22f)))) return false; dragging=true; compactMode=false; presses=0; lastPress=SystemClock.uptimeMillis(); removeCallbacks(compact); expandTarget=1f; hasDragged=false; downY=e.y; downLevel=level; start(); return true }
             MotionEvent.ACTION_MOVE -> if(dragging) {
                 if(abs(e.y-downY)>dp(3f))hasDragged=true
                 if(hasDragged){
