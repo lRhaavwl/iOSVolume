@@ -117,23 +117,17 @@ internal class GlassMixerView(
     private val loc=IntArray(2)
     private val matrix=Matrix()
     private var backdrop:BitmapShader?=null
-    private val blurShader: RuntimeShader? = runCatching {
-        RuntimeShader("""
-            uniform shader image;
-            uniform float radius;
-            half4 main(float2 p) {
-                float2 a=float2(radius,0.0);
-                float2 b=float2(0.0,radius);
-                float2 c=float2(radius*0.7071,radius*0.7071);
-                float2 e=float2(radius*0.7071,-radius*0.7071);
-                half4 col=image.eval(p)*half(0.16);
-                col+=(image.eval(p+a*0.48)+image.eval(p-a*0.48)+image.eval(p+b*0.48)+image.eval(p-b*0.48))*half(0.12);
-                col+=(image.eval(p+c)+image.eval(p-c)+image.eval(p+e)+image.eval(p-e))*half(0.06);
-                col+=(image.eval(p+a*1.38)+image.eval(p-a*1.38)+image.eval(p+b*1.38)+image.eval(p-b*1.38))*half(0.03);
-                return col;
-            }
-        """.trimIndent()).apply { setFloatUniform("radius",dp(18f)) }
-    }.getOrNull()
+    private val panelLens=runCatching { LiquidGlassShader.create() }.getOrNull()
+    private val lensStyle=LiquidGlassStyle(refraction=.88f,reflection=.68f,rim=.64f,shadow=.95f)
+    private val lensRadii=FloatArray(4)
+    private val lensBounds=RectF()
+    private var lensFailed=false
+    private val glossColors=intArrayOf(0x28ffffff,0x07ffffff,0x00000000,0x11000000)
+    private val glossStops=floatArrayOf(0f,.23f,.69f,1f)
+    private val edgeColors=intArrayOf(0xbfffffff.toInt(),0x448c969f,0x44555c66,0x99ffffff.toInt())
+    private val edgeStops=floatArrayOf(0f,.27f,.74f,1f)
+    private var gloss:LinearGradient?=null
+    private var edge:LinearGradient?=null
     private var transformScale=1f
     private var transformPivotX=0f
     private var transformPivotY=0f
@@ -180,7 +174,7 @@ internal class GlassMixerView(
     }
     fun setBackdrop(bitmap:Bitmap,rect:Rect,x:Float,y:Float) {
         if(disposed) return
-        backdrop=BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
+        backdrop=BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }
         crop=Rect(rect); sx=x; sy=y; shaderDirty=true
         postInvalidateOnAnimation()
     }
@@ -233,32 +227,54 @@ internal class GlassMixerView(
         p.style=Paint.Style.FILL;p.shader=null
         if(index==0) {
             val source=backdrop
-            val blur=blurShader
-            var sampled=false
-            if(source!=null && blur!=null && c.isHardwareAccelerated) {
-                try {
-                    blur.setInputShader("image",source)
-                    p.color=Color.WHITE;p.shader=blur;p.alpha=opacity
-                    c.drawRoundRect(r,rad,rad,p);sampled=true
-                } catch(e:Throwable) { android.util.Log.w("iOSVolume","Live blur unavailable",e) }
-                finally { p.shader=null }
+            val lens=panelLens
+            val moved=lensBounds!=r
+            if(moved || gloss==null) {
+                gloss=LinearGradient(r.left,r.top,r.left,r.bottom,glossColors,glossStops,Shader.TileMode.CLAMP)
+                edge=LinearGradient(r.left,r.top,r.right,r.bottom,edgeColors,edgeStops,Shader.TileMode.CLAMP)
             }
-            p.color=if(sampled) Color.argb((opacity*.25f).toInt(),24,27,35)
-                else Color.argb((opacity*.48f).toInt(),65,68,76)
+            var sampled=false
+            if(source!=null && lens!=null && !lensFailed && c.isHardwareAccelerated) {
+                try {
+                    if(moved || shaderDirty) {
+                        lensRadii.fill(rad)
+                        LiquidGlassShader.update(lens,r.left,r.top,r.width(),r.height(),lensRadii,
+                            Color.argb(43,30,35,43),lensStyle,d)
+                        lens.setInputShader("image",source)
+                    }
+                    p.color=Color.WHITE;p.shader=lens;p.alpha=opacity
+                    c.drawRoundRect(r,rad,rad,p);sampled=true
+                } catch(e:Throwable){lensFailed=true;android.util.Log.w("iOSVolume","Panel lens unavailable",e)}
+                finally{p.shader=null}
+            }
+            if(!sampled) {
+                // Use the continuous blur itself if refraction cannot initialize.
+                if(source!=null){
+                    p.color=Color.WHITE;p.shader=source;p.alpha=opacity
+                    c.drawRoundRect(r,rad,rad,p);p.shader=null
+                    p.color=Color.argb((opacity*.20f).toInt(),30,35,43)
+                } else p.color=Color.argb((opacity*.78f).toInt(),55,60,69)
+                c.drawRoundRect(r,rad,rad,p)
+            }
+            // A restrained contrast veil, not the previous nearly black slab.
+            p.color=Color.argb((opacity*.13f).toInt(),20,25,34)
             c.drawRoundRect(r,rad,rad,p)
-            p.color=Color.argb((opacity*.09f).toInt(),255,255,255)
-            c.drawRoundRect(r,rad,rad,p)
+            p.color=Color.WHITE;p.shader=gloss;p.alpha=opacity
+            c.drawRoundRect(r,rad,rad,p);p.shader=null
+            p.style=Paint.Style.STROKE;p.strokeWidth=dp(.85f)
+            p.color=Color.WHITE;p.shader=edge;p.alpha=opacity
+            c.drawRoundRect(r,rad,rad,p);p.shader=null;p.style=Paint.Style.FILL
+            lensBounds.set(r)
         } else {
-            p.color=Color.argb((opacity*.20f).toInt(),255,255,255)
+            // All controls sit on the same optical surface. No repeated backdrop copies.
+            p.color=Color.argb((opacity*.16f).toInt(),245,248,255)
             c.drawRoundRect(r,rad,rad,p)
-            p.color=Color.argb((opacity*.12f).toInt(),20,23,31)
+            p.color=Color.argb((opacity*.14f).toInt(),23,28,39)
             c.drawRoundRect(r,rad,rad,p)
+            p.style=Paint.Style.STROKE;p.strokeWidth=dp(.55f)
+            p.color=Color.argb((opacity*.36f).toInt(),235,240,250)
+            c.drawRoundRect(r,rad,rad,p);p.style=Paint.Style.FILL
         }
-        p.style=Paint.Style.STROKE;p.strokeWidth=dp(if(index==0) .85f else .6f)
-        p.color=Color.WHITE
-        p.shader=LinearGradient(r.left,r.top,r.right,r.bottom,intArrayOf(0x99ffffff.toInt(),0x33777780,0x22555560,0x77ffffff),borderStops,Shader.TileMode.CLAMP)
-        p.alpha=opacity
-        c.drawRoundRect(r,rad,rad,p);p.shader=null;p.style=Paint.Style.FILL
     }
     override fun onDraw(c:Canvas) {
         super.onDraw(c)
@@ -333,7 +349,7 @@ internal class GlassMixerView(
                 drawIcon(c,4,r.left+dp(17f),r.centerY(),Color.argb(alpha,240,240,243),.95f)
                 text.textAlign=Paint.Align.LEFT;text.textSize=dp(12f);text.color=Color.argb(alpha,245,245,247)
                 c.drawText("System",tr.left,r.top+dp(18f),text)
-                p.color=Color.argb((appear*140).toInt(),10,10,14);c.drawRoundRect(tr,tr.height()/2,tr.height()/2,p)
+                p.color=Color.argb((appear*95).toInt(),22,26,36);c.drawRoundRect(tr,tr.height()/2,tr.height()/2,p)
                 val clipped=c.save();path.reset();path.addRoundRect(tr,tr.height()/2,tr.height()/2,Path.Direction.CW);c.clipPath(path)
                 p.color=Color.argb(alpha,250,250,248);c.drawRect(tr.left,tr.top,tr.left+tr.width()*f,tr.bottom,p)
                 c.restoreToCount(clipped)
@@ -344,7 +360,7 @@ internal class GlassMixerView(
         val iconY=modeRow.top+dp(17f)
         val circleR=dp(16f).coerceAtMost(modeCells[0].width()*.37f)
         p.style=Paint.Style.FILL; p.shader=null
-        p.color=Color.argb((a*236).toInt(),248,248,250)
+        p.color=Color.argb((a*229).toInt(),248,248,250)
         c.drawCircle(selectX,iconY,circleR,p)
         p.style=Paint.Style.STROKE;p.strokeWidth=dp(.65f);p.color=Color.argb((a*100).toInt(),255,255,255)
         c.drawCircle(selectX,iconY,circleR,p);p.style=Paint.Style.FILL

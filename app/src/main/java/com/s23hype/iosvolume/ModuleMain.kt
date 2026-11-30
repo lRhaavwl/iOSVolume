@@ -183,6 +183,7 @@ private class VolumeBurst {
 private class VolumeSession(private val dialog: Dialog, private val burst: VolumeBurst) {
     companion object {
         private val worker by lazy { Handler(HandlerThread("iOSVolumeCapture").apply { start() }.looper) }
+        private val mixerBlur by lazy { MixerBackdropBlur() }
         private val settingsWorker by lazy { Handler(HandlerThread("iOSVolumeSettings").apply { start() }.looper) }
         @Volatile private var cachedSettings = VolumeSettings()
     }
@@ -519,7 +520,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         // One capture at a time, paced by elapsed time instead of waiting 100 ms
         // after every callback. Spring geometry is always display-vsync driven.
         val now = SystemClock.uptimeMillis()
-        val interval = if(mixer!=null) 48L else if (capsule?.isAdjusting() == true) 100L else 40L
+        val interval = if(mixer!=null) 75L else if (capsule?.isAdjusting() == true) 100L else 40L
         val wait = interval-(now-lastCaptureStart)
         if (wait>0L) { main.postDelayed(tick,wait); return }
         lastCaptureStart=now
@@ -541,13 +542,35 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 if(root.width<target.width()-px(8f) || root.height<target.height()-px(8f)) { main.postDelayed(tick,24L); return }
                 Rect(loc[0],loc[1],loc[0]+root.width,loc[1]+root.height)
             } else Rect(loc[0], loc[1] + px(8f), loc[0] + px(94f), loc[1] + px(225f))
-            val margin=px(if(mixer!=null) 32f else 16f)
+            val margin=px(if(mixer!=null) 56f else 16f)
             r.inset(-margin, -margin); if (!r.intersect(bounds)) { close(); return }
             val display = root.display?.displayId ?: 0
-            pending = true; val id = ++serial; val scale = if(mixer!=null) .35f else .45f
-            main.postDelayed({ if (!closed && pending && id == serial) { pending = false; serial++; retry() } }, 350L)
+            pending = true; val id = ++serial
+            val forMixer=mixer!=null
+            val scale=if(forMixer) .60f else .45f
+            main.postDelayed({ if (!closed && pending && id == serial) { pending = false; serial++; retry() } }, if(forMixer) 700L else 350L)
             worker.post {
-                val started = ScreenCaptureBridge.capture(display, r, scale, arrayOf(surface), true) { bitmap ->
+                val started = ScreenCaptureBridge.capture(display, r, scale, arrayOf(surface), true) { captured ->
+                    worker.post process@{
+                    // Blur each new mixer frame once on the capture worker. Never
+                    // send the unblurred frame to the mixer if processing fails.
+                    val bitmap=if(forMixer && captured!=null) runCatching {
+                        val full=kotlin.math.abs(captured.width-bounds.width()*scale)<=5 &&
+                            kotlin.math.abs(captured.height-bounds.height()*scale)<=5
+                        val cropped=kotlin.math.abs(captured.width-r.width()*scale)<=5 &&
+                            kotlin.math.abs(captured.height-r.height()*scale)<=5
+                        val input=if(full && !cropped) {
+                            val fx=captured.width.toFloat()/bounds.width()
+                            val fy=captured.height.toFloat()/bounds.height()
+                            val l=((r.left-bounds.left)*fx).toInt().coerceIn(0,captured.width-1)
+                            val t=((r.top-bounds.top)*fy).toInt().coerceIn(0,captured.height-1)
+                            val w=(r.width()*fx).toInt().coerceIn(1,captured.width-l)
+                            val h=(r.height()*fy).toInt().coerceIn(1,captured.height-t)
+                            android.graphics.Bitmap.createBitmap(captured,l,t,w,h)
+                        } else captured
+                        try { mixerBlur.apply(input,px(10f)*scale) }
+                        finally { if(input!==captured)input.recycle() }
+                    }.onFailure { Log.w("iOSVolume","Mixer backdrop convolution failed",it) }.getOrNull() else captured
                     main.post {
                         if (closed || id != serial || !pending) return@post
                         pending = false
@@ -572,9 +595,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             else capsule?.setBackdrop(bitmap,source,sx,sy)
                             hasBackdrop = true
                             misses = 0
-                            val period = if(mixer!=null) 48L else if (capsule?.isAdjusting() == true) 100L else 40L
+                            val period = if(mixer!=null) 75L else if (capsule?.isAdjusting() == true) 100L else 40L
                             main.postDelayed(tick,(period-(SystemClock.uptimeMillis()-lastCaptureStart)).coerceAtLeast(1L))
                         } catch (e: Throwable) { Log.e("iOSVolume", "Rendering setup failed", e); close() }
+                    }
                     }
                 }
                 if (!started) main.post { if (!closed && pending && serial == id) { pending = false; retry() } }
