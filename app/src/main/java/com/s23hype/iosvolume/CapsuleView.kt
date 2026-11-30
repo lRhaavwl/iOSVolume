@@ -24,6 +24,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var edgeVelocity = 0f
     private var edgeUntil = 0L
     private val speaker = SpeakerGlyph()
+    private var audioGlyph=AudioGlyph.SPEAKER
+    fun setAudioGlyph(icon:AudioGlyph,call:Boolean){
+        if(audioGlyph!=icon){audioGlyph=icon;invalidate()}
+        val label=if(call)"Call volume" else "Media volume"
+        if(contentDescription!=label)contentDescription=label
+    }
     private val loc = IntArray(2)
     private val matrix = Matrix()
     private val glass = LiquidGlassShader.create()
@@ -307,7 +313,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                 else Color.argb((a*205).toInt(),lerp(238f,87f,inFill).toInt(),lerp(237f,86f,inFill).toInt(),lerp(229f,84f,inFill).toInt())
             val iconSave=c.save()
             c.clipPath(clip)
-            speaker.draw(c,centerX,centerY,dp(.84f)*expansion,level,p.color)
+            speaker.draw(c,centerX,centerY,dp(.84f)*expansion,level,p.color,audioGlyph)
             c.restoreToCount(iconSave)
         }
     }

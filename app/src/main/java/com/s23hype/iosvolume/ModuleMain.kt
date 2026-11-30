@@ -115,9 +115,9 @@ class ModuleMain : XposedModule() {
                     guarded {
                         val stream = chain.args.getOrNull(0) as? Int
                         val flags = chain.args.getOrNull(1) as? Int ?: 0
-                        if (stream == AudioManager.STREAM_MUSIC && flags and 4096 != 0) {
+                        if (stream != null && VolumeRoute.supported(stream) && flags and 4096 != 0) {
                             val main = Handler(Looper.getMainLooper())
-                            main.post { guarded { sessions.values.toList().forEach { it.keyPulse() } } }
+                            main.post { guarded { sessions.values.toList().forEach { it.keyPulse(stream) } } }
                         }
                     }
                     result
@@ -207,7 +207,44 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private val main = Handler(Looper.getMainLooper())
     private val window = dialog.window
     private val audio = dialog.context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    private var activeAudioStream=AudioManager.STREAM_MUSIC
+    private var maxVolume=audio.getStreamMaxVolume(activeAudioStream).coerceAtLeast(1)
+    private var minVolume=0
+    private var routeIcon=AudioGlyph.SPEAKER
+    private var routePending=false
+    private var routeAt=0L
+    private fun refreshRoute(force:Boolean=false) {
+        val now=SystemClock.uptimeMillis()
+        if(routePending || (!force && now-routeAt<350L))return
+        routeAt=now;routePending=true
+        val stream=activeAudioStream
+        settingsWorker.post {
+            val icon=VolumeRoute.icon(audio,stream)
+            main.post {
+                routePending=false
+                if(!closed && stream==activeAudioStream) {
+                    routeIcon=icon
+                    capsule?.setAudioGlyph(icon,VolumeRoute.isCall(stream))
+                    mixer?.setAudioGlyph(icon)
+                }
+            }
+        }
+    }
+    private fun selectStream(stream:Int):Boolean {
+        if(!VolumeRoute.supported(stream))return false
+        if(stream==activeAudioStream)return true
+        val max=runCatching { audio.getStreamMaxVolume(stream) }.getOrDefault(0)
+        if(max<=0)return false
+        val minimum=runCatching {audio.getStreamMinVolume(stream)}.getOrDefault(if(VolumeRoute.isCall(stream))1 else 0)
+        activeAudioStream=stream;maxVolume=max;minVolume=minimum.coerceIn(0,max)
+        lastObserved=-1;routeAt=0L
+        routeIcon=if(VolumeRoute.isCall(stream))AudioGlyph.PHONE else AudioGlyph.SPEAKER
+        capsule?.cancelGesture()
+        capsule?.setAudioGlyph(routeIcon,VolumeRoute.isCall(stream))
+        if(mixer!=null && VolumeRoute.isCall(stream))restoreCapsule(true)
+        refreshRoute(true)
+        return true
+    }
     private val density = dialog.context.resources.displayMetrics.density
     private val requestedRefresh by lazy {
         runCatching {
@@ -311,8 +348,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         nativeRelease=false
         keepHudForKey()
     }
-    fun keyPulse() {
-        if(closed || closing)return
+    fun keyPulse(stream:Int) {
+        if(closed || closing || stream!=panelStream())return
         val now=SystemClock.uptimeMillis()
         // FROM_KEY is a fallback for firmware missing Samsung DOWN/UP.
         // Never count the same native key plus controller callback twice.
@@ -381,6 +418,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         override fun run() {
             if (closed || closing || !installed) return
             updateVolume()
+            refreshRoute()
             mixer?.refreshLevels()
             if(mixer!=null && !mixerAllowed()) { dialog.dismiss(); return }
             main.postDelayed(this, 48L)
@@ -439,10 +477,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             main.postDelayed(postMixerDismiss,delay)
         }
     }
-    private fun mixerAllowed() = !keyguard.isKeyguardLocked &&
+    private fun mixerAllowed() = !VolumeRoute.isCall(activeAudioStream) && !keyguard.isKeyguardLocked &&
         dialog.context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-    fun keepMixerOpen(): Boolean = !closed && !closing && mixerAllowed() &&
-        (if(mixer!=null) SystemClock.uptimeMillis()<mixerDeadline else ownDismissAfterMixer && mediaOnly())
+    fun keepMixerOpen(): Boolean = !closed && !closing &&
+        (if(mixer!=null) mixerAllowed() && SystemClock.uptimeMillis()<mixerDeadline else ownDismissAfterMixer && mediaOnly())
     private fun touchMixerTimeout() {
         mixerDeadline=SystemClock.uptimeMillis()+8000L
         main.removeCallbacks(mixerTimeout); main.postDelayed(mixerTimeout,8000L)
@@ -466,6 +504,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             if(source.isEmpty) source.set(old.restingShape(volume(),px(100f)))
             source.offset((oldXY[0]-target.left).toFloat(),(oldXY[1]-target.top).toFloat())
             view.setOrigin(source,volume())
+            view.setAudioGlyph(routeIcon)
             mixerOriginalFlags=window?.attributes?.flags
             touchMixerTimeout()
             main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss); ownDismissAfterMixer=false
@@ -555,16 +594,20 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if (type !in listOf("STATE_KEY_DOWN","STATE_KEY_UP","STATE_KEY_EVENT") &&
             (state.call("getActiveStream") as? Int ?: -1) >= 0) latestState=state
     }
+    private fun panelStream():Int {
+        val panel=dialog.field("panelView") ?: return -1
+        val nativeState=panel.field("panelState")
+        return (latestState.call("getActiveStream") as? Int)?.takeIf{it>=0}
+            ?: (nativeState.call("getActiveStream") as? Int)?.takeIf{it>=0}
+            ?: (panel.field("activeStream") as? Int) ?: -1
+    }
     private fun mediaOnly(): Boolean {
-        val panel = dialog.field("panelView") ?: return false
-        val nativeState = panel.field("panelState")
-        val state = latestState ?: nativeState ?: return false
-        val active = (latestState.call("getActiveStream") as? Int)?.takeIf { it >= 0 }
-            ?: (nativeState.call("getActiveStream") as? Int)?.takeIf { it >= 0 }
-            ?: (panel.field("activeStream") as? Int) ?: return false
-        if (active != AudioManager.STREAM_MUSIC || keyguard.isKeyguardLocked) return false
-        if (state.call("isExpanded") == true || state.call("isDualAudio") == true || panel.field("isDualViewEnabled") == true || panel.field("isLockscreen") == true) return false
-        return dialog.context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        val panel=dialog.field("panelView") ?: return false
+        val state=latestState ?: panel.field("panelState") ?: return false
+        val active=panelStream()
+        if(!VolumeRoute.supported(active) || keyguard.isKeyguardLocked)return false
+        if(state.call("isExpanded")==true || state.call("isDualAudio")==true || panel.field("isDualViewEnabled")==true || panel.field("isLockscreen")==true)return false
+        return dialog.context.resources.configuration.orientation==Configuration.ORIENTATION_PORTRAIT
     }
     fun begin() {
         startedAt = SystemClock.uptimeMillis()
@@ -624,7 +667,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun updateVolume() {
         try {
-            val current = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val stream=panelStream()
+            if(!selectStream(stream))return
+            val current = audio.getStreamVolume(activeAudioStream)
             if (current != lastObserved) {
                 val previous = lastObserved
                 lastObserved = current
@@ -644,12 +689,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             }
         } catch (e: Throwable) { Log.e("iOSVolume", "Volume update", e) }
     }
-    private fun volume() = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
+    private fun volume() = audio.getStreamVolume(activeAudioStream).toFloat() / maxVolume
     private fun adjust(value: Float) {
-        val level = (value.coerceIn(0f, 1f) * maxVolume + .5f).toInt()
+        if(panelStream()!=activeAudioStream)return
+        val level = (value.coerceIn(0f, 1f) * maxVolume + .5f).toInt().coerceIn(minVolume,maxVolume)
         if (lastObserved != level) {
             lastObserved = level
-            audio.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
+            audio.setStreamVolume(activeAudioStream, level, 0)
         }
     }
     private fun planned(forceCapsule:Boolean=false): Rect {
@@ -764,10 +810,14 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun install(root: FrameLayout) {
         val w = window ?: error("No volume window")
+        check(selectStream(panelStream()))
+        minVolume=runCatching{audio.getStreamMinVolume(activeAudioStream)}.getOrDefault(if(VolumeRoute.isCall(activeAudioStream))1 else 0).coerceIn(0,maxVolume)
         val initialVolume = volume()
-        lastObserved = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        lastObserved = audio.getStreamVolume(activeAudioStream)
         val v = CapsuleView(dialog.context, initialVolume, ::adjust, ::close, ::confirmFrame)
         v.setStyle(settings)
+        v.setAudioGlyph(routeIcon,VolumeRoute.isCall(activeAudioStream))
+        refreshRoute(true)
         v.onLongPress = { openMixer() }
         v.onExpandedByTouch = {
             pressCount = 1; burst.reset();subsequentKey=false
@@ -915,6 +965,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     fun touch(event: android.view.MotionEvent): Boolean {
         val v = capsule ?: return false
         if (!committed || closed) return false
+        if(mixer==null && !mediaOnly())return false
         return try {
             val mv=mixer
             if(mv!=null) {

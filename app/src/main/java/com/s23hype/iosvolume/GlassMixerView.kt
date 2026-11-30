@@ -440,8 +440,10 @@ internal class GlassMixerView(
         c.restoreToCount(outer)
         c.restoreToCount(transform)
     }
+    private var audioGlyph=AudioGlyph.SPEAKER
+    fun setAudioGlyph(icon:AudioGlyph){if(audioGlyph!=icon){audioGlyph=icon;invalidate()}}
     private fun drawIcon(c:Canvas,i:Int,x:Float,y:Float,color:Int,scale:Float=1f) {
-        if(i==0){glyph.draw(c,x,y,dp(.72f)*scale,drawn[0],color);return}
+        if(i==0){glyph.draw(c,x,y,dp(.72f)*scale,drawn[0],color,audioGlyph);return}
         val save=c.save();c.translate(x,y);c.scale(d*scale,d*scale)
         p.color=color;p.style=Paint.Style.FILL;p.strokeCap=Paint.Cap.ROUND;p.strokeJoin=Paint.Join.ROUND
         iconPath.reset()
