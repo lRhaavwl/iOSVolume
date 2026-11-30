@@ -412,7 +412,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         try {
             val view=GlassMixerView(dialog.context,audio,settings.right,settings.cyan,
                 { touchMixerTimeout() },{ closeMixer() },settings.motion)
+            val source=old.currentShape()
+            val oldXY=IntArray(2);old.getLocationOnScreen(oldXY)
             mixer=view; mixerClosing=false; ignoreOpeningTouch=fromTouch
+            val target=planned()
+            if(source.isEmpty) source.set(old.restingShape(volume(),px(100f)))
+            source.offset((oldXY[0]-target.left).toFloat(),(oldXY[1]-target.top).toFloat())
+            view.setOrigin(source,volume())
             mixerOriginalFlags=window?.attributes?.flags
             touchMixerTimeout()
             main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss); ownDismissAfterMixer=false
@@ -434,6 +440,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         // Maintain the native timeout suppression during the short exit animation.
         mixerDeadline=SystemClock.uptimeMillis()+1000L
         main.removeCallbacks(mixerTimeout)
+        val target=planned(true);val current=planned()
+        capsule?.let { old ->
+            val rect=old.restingShape(volume(),target.width())
+            rect.offset((target.left-current.left).toFloat(),(target.top-current.top).toFloat())
+            view.setOrigin(rect,volume())
+        }
         view.closeAnimated { if(!closed && mixer===view) restoreCapsule(true) }
     }
     private fun restoreCapsule(scheduleDismiss:Boolean, compact:Boolean = false) {
@@ -453,9 +465,28 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             }
             mixerOriginalFlags=null
             mixerGraceUntil=SystemClock.uptimeMillis()+2000L
-            old.clearBackdrop(); old.visibility=View.VISIBLE
-            old.open(compact); old.setVolume(volume())
-            lastPinnedAt=0L; pinWindow(); resetCapture()
+            if(compact){old.open(true);old.setVolume(volume())} else old.resumeFromMixer(volume())
+            lastPinnedAt=0L; pinWindow()
+            // Keep the last mixer buffer visible until the capsule window is laid out.
+            val root=decor
+            if(root!=null){
+                val listener=object:ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw():Boolean {
+                        if(closed || mixer!=null){root.viewTreeObserver.removeOnPreDrawListener(this);return true}
+                        val rect=planned();val xy=IntArray(2);root.getLocationOnScreen(xy)
+                        if(kotlin.math.abs(root.width-rect.width())>px(8f) || kotlin.math.abs(xy[0]-rect.left)>px(8f)) {
+                            root.postInvalidateOnAnimation();return false
+                        }
+                        root.viewTreeObserver.removeOnPreDrawListener(this)
+                        old.visibility=View.VISIBLE
+                        return true
+                    }
+                }
+                root.viewTreeObserver.addOnPreDrawListener(listener)
+                root.postInvalidateOnAnimation()
+                main.postDelayed({if(!closed && mixer==null && old.visibility!=View.VISIBLE){runCatching{root.viewTreeObserver.removeOnPreDrawListener(listener)};old.visibility=View.VISIBLE}},450L)
+            }else old.visibility=View.VISIBLE
+            resetCapture()
             if(scheduleDismiss) {
                 ownDismissAfterMixer=true
                 refreshPostMixerDismiss()
@@ -568,13 +599,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
         }
     }
-    private fun planned(): Rect {
+    private fun planned(forceCapsule:Boolean=false): Rect {
         val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
         val minY = px(36f).coerceAtMost((bounds.height()-px(230f)).coerceAtLeast(0))
         val maxY = (bounds.height()-px(230f)-px(24f)).coerceAtLeast(minY)
         val top = bounds.top + (minY+(maxY-minY)*settings.height).toInt()
         val left = if (settings.right) bounds.right-px(100f) else bounds.left
-        if(mixer==null) return Rect(left, top, left+px(100f), top+px(230f))
+        if(mixer==null || forceCapsule) return Rect(left, top, left+px(100f), top+px(230f))
         val mw=(bounds.width()*.76f).toInt().coerceAtLeast(px(245f)).coerceAtMost(bounds.width())
         val mh=(bounds.height()*.38f).toInt().coerceIn(px(280f).coerceAtMost(bounds.height()),px(350f).coerceAtMost(bounds.height()))
         val mx=if(settings.right) bounds.right-mw else bounds.left

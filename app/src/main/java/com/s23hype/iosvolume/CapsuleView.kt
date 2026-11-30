@@ -49,14 +49,24 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     var onLongPress: (() -> Unit)? = null
     private var downX=0f
     private var longFired=false
+    private var holdSqueeze=0f
+    private var holdTarget=0f
+    private var holdVelocity=0f
+    private val openAfterHaptic=Runnable {
+        if(isShown) { holdTarget=0f;start();onLongPress?.invoke() }
+    }
     private val longPress=Runnable {
         if(dragging && !hasDragged && isShown && onLongPress!=null) {
             longFired=true; dragging=false; stretchTarget=0f; stretchUntil=0L
-            start(); onLongPress?.invoke()
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            holdTarget=1f
+            start()
+            postDelayed(openAfterHaptic,90L)
         }
     }
     fun cancelGesture() {
-        removeCallbacks(longPress); removeCallbacks(compact); dragging=false; stretchTarget=0f; stretchUntil=0L
+        removeCallbacks(longPress); removeCallbacks(openAfterHaptic); removeCallbacks(compact)
+        dragging=false;longFired=false;holdTarget=0f;stretchTarget=0f;stretchUntil=0L
     }
     private var shown = 0f
     private var showTarget = 1f
@@ -99,7 +109,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun clearBackdrop() { frame = null; backgroundShader = null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
     fun open(startCompact: Boolean = false) {
-        shown = .55f; expanded = if (startCompact) 0f else 1f; showTarget = 1f
+        shown = .14f; expanded = if (startCompact) 0f else .56f; showTarget = 1f
+        holdSqueeze=0f;holdTarget=0f;holdVelocity=0f
         shapeVelocity=0f; showVelocity=0f; removeCallbacks(compact)
         liquid.reset(level);waveMoving=false
         
@@ -108,6 +119,22 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         stretch = 0f; stretchVelocity = 0f; stretchTarget = 0f; stretchUntil = 0L
         pulseEdge()
         start()
+    }
+    fun currentShape():RectF = RectF(shape)
+    fun restingShape(value:Float, windowWidth:Int):RectF {
+        val w=dp(58f)
+        val cx=if(rightSide) windowWidth-dp(43f) else dp(43f)
+        val bottom=dp(198f)
+        return RectF(cx-w*.5f,bottom-dp(166f+7f*value.coerceIn(0f,1f)),cx+w*.5f,bottom)
+    }
+    fun resumeFromMixer(value:Float) {
+        cancelGesture()
+        shown=1f;showTarget=1f;expanded=1f;expandTarget=1f;compactMode=false;presses=1
+        level=value.coerceIn(0f,1f);target=level
+        velocity=0f;shapeVelocity=0f;showVelocity=0f;stretch=0f;stretchVelocity=0f
+        holdSqueeze=0f;holdVelocity=0f;holdTarget=0f
+        edgePulse=0f;edgeVelocity=0f;edgePulseTarget=0f;edgeUntil=0L
+        liquid.reset(level);backdropDirty=true;invalidate()
     }
     private fun pulseEdge() {
         edgePulseTarget = 1f
@@ -173,10 +200,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                 stretch += stretchVelocity*dt
                 edgeVelocity += ((edgePulseTarget-edgePulse)*820f-edgeVelocity*39f)*dt
                 edgePulse += edgeVelocity*dt
+                holdVelocity+=((holdTarget-holdSqueeze)*850f-holdVelocity*38f)*dt
+                holdSqueeze+=holdVelocity*dt
             }
             waveMoving=liquid.advance(level,elapsed)
             invalidate()
-            if (!waveMoving && abs(shown-showTarget)<.002f && abs(showVelocity)<.01f && abs(expanded-expandTarget)<.002f && abs(shapeVelocity)<.01f && abs(level-target)<.002f && abs(velocity)<.01f && abs(stretch-stretchTarget)<.002f && abs(stretchVelocity)<.01f && (dragging || stretchTarget==0f) && edgePulseTarget==0f && abs(edgePulse)<.003f && abs(edgeVelocity)<.02f) { shown=showTarget; expanded=expandTarget; level=target; stretch=stretchTarget; edgePulse=0f; edgeVelocity=0f; ticking=false; invalidate() }
+            if (!waveMoving && abs(holdSqueeze-holdTarget)<.002f && abs(holdVelocity)<.01f && abs(shown-showTarget)<.002f && abs(showVelocity)<.01f && abs(expanded-expandTarget)<.002f && abs(shapeVelocity)<.01f && abs(level-target)<.002f && abs(velocity)<.01f && abs(stretch-stretchTarget)<.002f && abs(stretchVelocity)<.01f && (dragging || stretchTarget==0f) && edgePulseTarget==0f && abs(edgePulse)<.003f && abs(edgeVelocity)<.02f) { shown=showTarget; expanded=expandTarget; level=target; stretch=stretchTarget; edgePulse=0f; edgeVelocity=0f; ticking=false; invalidate() }
             if (ticking) postOnAnimation(this)
         }
     }
@@ -197,7 +226,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         // Compact state is a rounded glass tab, partially tucked into the edge.
         val w = dp(lerp(7.5f,58f,t) - 1.4f*abs(elastic)*expansion) * lerp(.96f,1f,vis)
         val baseH = dp(lerp(146f,166f,t) + 7f*progress*expansion)
-        val fromEdge = dp(lerp(7f,43f,t)) - (1f-vis)*dp(lerp(9f,20f,expansion))
+        val fromEdge = dp(lerp(7f,43f,t)) - (1f-vis)*dp(lerp(5f,12f,expansion))
         val centerX = if (rightSide) width-fromEdge else fromEdge
         // Both directions elongate the capsule; downward feedback no longer shortens it.
         val strength = lerp(.22f,1f,expansion)
@@ -206,9 +235,14 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val anchor = dp(198f)
         val bottom = anchor+down
         val top = anchor-baseH-up
-        shape.set(centerX-w*.5f,top,centerX+w*.5f,bottom)
+        val reveal=lerp(.91f,1f,vis)
+        val squeeze=holdSqueeze.coerceIn(0f,1f)
+        val actualW=w*reveal*(1f-.09f*squeeze)
+        val cy=(top+bottom)*.5f
+        val actualH=(bottom-top)*reveal*(1f-.045f*squeeze)
+        shape.set(centerX-actualW*.5f,cy-actualH*.5f,centerX+actualW*.5f,cy+actualH*.5f)
         val h = shape.height()
-        val radius = w*.5f
+        val radius = actualW*.5f
         clip.reset(); clip.addRoundRect(shape,radius,radius,Path.Direction.CW)
         val shader = backgroundShader
         val geometryChanged = shape != lastShape
@@ -235,7 +269,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             }
             if (geometryChanged || backdropDirty) {
                 radii.fill(radius)
-                LiquidGlassShader.update(glass,shape.left,shape.top,w,h,radii,Color.argb(48,40,40,42),glassStyle,d)
+                LiquidGlassShader.update(glass,shape.left,shape.top,actualW,h,radii,Color.argb(48,40,40,42),glassStyle,d)
                 backdropDirty=false
             }
             p.color=Color.WHITE; p.shader=glass; p.alpha=(vis*255).toInt()
@@ -314,7 +348,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             }
             MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
-                if(longFired) { longFired=false; return true }
+                if(longFired) { if(e.actionMasked==MotionEvent.ACTION_CANCEL)removeCallbacks(openAfterHaptic); longFired=false; return true }
                 if(dragging) {
                     dragging=false; stretchTarget=0f; stretchUntil=0L; start()
                     

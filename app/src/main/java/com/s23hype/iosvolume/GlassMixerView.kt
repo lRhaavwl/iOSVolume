@@ -155,6 +155,14 @@ internal class GlassMixerView(
     private var sx=1f
     private var sy=1f
     private var progress=0f
+    private val originCapsule=RectF()
+    private var originVolume=0f
+    private var originSet=false
+    private var corner=0f
+    private val originPath=Path()
+    private val morphRect=RectF()
+    private fun mix(a:Float,b:Float,t:Float)=a+(b-a)*t
+    fun setOrigin(rect:RectF,volume:Float){originCapsule.set(rect);originVolume=volume.coerceIn(0f,1f);originSet=!rect.isEmpty;glassSurface.invalidate();invalidate()}
     private var active=-1
     private var lastWritten=-1
     private var animator:ValueAnimator?=null
@@ -210,13 +218,13 @@ internal class GlassMixerView(
         crop.set(rect); sx=x; sy=y; shaderDirty=true
         glassSurface.postInvalidateOnAnimation()
     }
-    fun open() { animateTo(1f,480L,true,null) }
-    fun closeAnimated(done:()->Unit) { active=-1; animateTo(0f,300L,false,done) }
+    fun open() { animateTo(1f,390L,true,null) }
+    fun closeAnimated(done:()->Unit) { active=-1; animateTo(0f,350L,false,done) }
     private fun animateTo(to:Float,ms:Long,opening:Boolean,done:(()->Unit)?) {
         animator?.removeAllListeners(); animator?.cancel()
         animator=ValueAnimator.ofFloat(progress,to).apply {
             duration=ms
-            interpolator=if(opening) OvershootInterpolator(.82f) else android.view.animation.PathInterpolator(.25f,.0f,.65f,1f)
+            interpolator=if(opening) android.view.animation.PathInterpolator(.16f,1f,.30f,1f) else android.view.animation.PathInterpolator(.45f,0f,.35f,1f)
             addUpdateListener { progress=it.animatedValue as Float; glassSurface.postInvalidateOnAnimation(); postInvalidateOnAnimation() }
             if(done!=null) addListener(object:android.animation.AnimatorListenerAdapter(){
                 override fun onAnimationEnd(animation:android.animation.Animator) { if(!disposed) done() }
@@ -311,52 +319,50 @@ internal class GlassMixerView(
     }
     private fun prepareGeometry() {
         calculateLayout()
-        val motion=progress.coerceIn(0f,1.055f)
-        animationOffset=(if(right) 1f else -1f)*(1f-motion)*dp(24f)
-        transformScale=(.56f+.44f*motion).coerceIn(.56f,1.025f)
-        transformPivotX=if(right) box.right else box.left
-        transformPivotY=box.centerY()
-        drawBox.set(box);drawBox.offset(animationOffset,0f)
+        val t=progress.coerceIn(0f,1f)
+        animationOffset=0f;transformScale=1f;transformPivotX=0f;transformPivotY=0f
+        val source=if(originSet)originCapsule else rows[0]
+        drawBox.set(mix(source.left,box.left,t),mix(source.top,box.top,t),
+            mix(source.right,box.right,t),mix(source.bottom,box.bottom,t))
+        corner=mix(source.width()*.5f,dp(29f),t).coerceAtMost(min(drawBox.width(),drawBox.height())*.5f)
     }
     private fun drawBackdrop(c:Canvas) {
         if(disposed || width<dp(120f) || height<dp(200f))return
         prepareGeometry()
-        val a=progress.coerceIn(0f,1f)
-        if(a<.005f)return
-        val saved=c.save()
-        c.scale(transformScale,transformScale,transformPivotX,transformPivotY)
         if(backdrop!=null) {
             getLocationOnScreen(loc)
             matrix.setScale(1f/sx,1f/sy)
             matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
-            matrix.postScale(1f/transformScale,1f/transformScale,transformPivotX,transformPivotY)
             backdrop?.setLocalMatrix(matrix)
-            // The shader child is rebound when a new capture or transform arrives.
             shaderDirty=true
         }
-        glass(c,drawBox,dp(29f),0,Color.argb(175,25,26,33),(a*255).toInt())
+        glass(c,drawBox,corner,0,Color.argb(175,25,26,33),255)
         shaderDirty=false
-        c.restoreToCount(saved)
     }
     override fun dispatchDraw(c:Canvas) {
         super.dispatchDraw(c)
         if(disposed || width<dp(120f) || height<dp(200f)) return
         prepareGeometry()
         val a=progress.coerceIn(0f,1f)
-        if(a<.005f)return
         val transform=c.save()
-        c.scale(transformScale,transformScale,transformPivotX,transformPivotY)
         val outer=c.save()
-        path.reset();path.addRoundRect(drawBox,dp(29f),dp(29f),Path.Direction.CW)
+        path.reset();path.addRoundRect(drawBox,corner,corner,Path.Direction.CW)
         c.clipPath(path)
         for(i in rows.indices) {
             val order=if(right && i<4) 3-i else i
-            val appear=((a-order*.075f)/(.84f-order*.075f)).coerceIn(0f,1f)
+            val appear=if(i==0)1f else ((a-.20f-order*.055f)/(.70f-order*.055f)).coerceIn(0f,1f)
             if(appear<.01f)continue
-            val offset=animationOffset+(if(right) 1f else -1f)*dp(18f)*(1f-appear)
-            val rise=dp(11f)*(1f-appear)
-            drawRow.set(rows[i]);drawRow.offset(offset,rise)
-            drawTrack.set(tracks[i]);drawTrack.offset(offset,rise)
+            val source=if(originSet)originCapsule else rows[0]
+            if(i==0) {
+                drawRow.set(mix(source.left,rows[i].left,a),mix(source.top,rows[i].top,a),
+                    mix(source.right,rows[i].right,a),mix(source.bottom,rows[i].bottom,a))
+                drawTrack.set(drawRow)
+            } else {
+                val offset=(if(right)1f else -1f)*dp(8f)*(1f-appear)
+                val rise=dp(6f)*(1f-appear)
+                drawRow.set(rows[i]);drawRow.offset(offset,rise)
+                drawTrack.set(tracks[i]);drawTrack.offset(offset,rise)
+            }
             val r=drawRow;val tr=drawTrack
             val elastic=stretch[i].coerceIn(-1.1f,1.1f)
             if(i<4) {
@@ -368,7 +374,7 @@ internal class GlassMixerView(
                 tr.left-=dp(3f)*max(-elastic,0f)
                 tr.right+=dp(3f)*max(elastic,0f)
             }
-            val f=drawn[i].coerceIn(0f,1f)
+            val f=if(i==0)mix(originVolume,drawn[i],a).coerceIn(0f,1f) else drawn[i].coerceIn(0f,1f)
             val alpha=(appear*255).toInt()
             if(i<4) {
                 val rad=r.width()*.5f
@@ -380,7 +386,7 @@ internal class GlassMixerView(
                 path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
                 if(f<.999f){
                     val empty=c.save();c.clipOutPath(fillPath)
-                    glass(c,r,rad,i+1,Color.argb(75,30,31,37),alpha)
+                    glass(c,r,rad,i+1,Color.argb(75,30,31,37),if(i==0)(alpha*a).toInt() else alpha)
                     c.restoreToCount(empty)
                 }
                 p.color=Color.argb(alpha,250,250,248)
@@ -389,13 +395,13 @@ internal class GlassMixerView(
                 c.restoreToCount(clipped)
                 p.style=Paint.Style.STROKE;p.strokeWidth=dp(.6f);p.color=Color.argb((appear*75).toInt(),225,225,230)
                 c.drawRoundRect(r,rad,rad,p);p.style=Paint.Style.FILL
-                val iy=r.bottom-r.width()*.49f
+                val iy=if(i==0)mix(r.bottom-r.height()*.19f,r.bottom-r.width()*.49f,a) else r.bottom-r.width()*.49f
                 // Draw the symbol in both clipped regions for correct contrast at any volume.
                 val save=c.save();path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
                 if(f<.999f){val top=c.save();c.clipOutPath(fillPath)
-                    drawIcon(c,i,r.centerX(),iy,Color.argb(alpha,242,242,245));c.restoreToCount(top)}
+                    drawIcon(c,i,r.centerX(),iy,if(i==0 && cyan && a<.5f)Color.argb(alpha,0,185,215) else Color.argb(alpha,242,242,245),if(i==0)mix(1.16f,1f,a) else 1f);c.restoreToCount(top)}
                 if(f>.001f){val low=c.save();c.clipPath(fillPath)
-                    drawIcon(c,i,r.centerX(),iy,Color.argb(alpha,72,72,77));c.restoreToCount(low)}
+                    drawIcon(c,i,r.centerX(),iy,if(i==0 && cyan && a<.5f)Color.argb(alpha,0,185,215) else Color.argb(alpha,72,72,77),if(i==0)mix(1.16f,1f,a) else 1f);c.restoreToCount(low)}
                 c.restoreToCount(save)
             } else {
                 // No separate card around System; the icon, label and track sit on the parent glass.
@@ -409,25 +415,26 @@ internal class GlassMixerView(
             }
         }
         // One moving circular selection; no separate tiles and no visible slider track.
+        val modeAlpha=((a-.48f)/.52f).coerceIn(0f,1f)
         val selectX=modeCells[0].centerX()+modePosition.coerceIn(-.06f,2.06f)*modeCells[0].width()+animationOffset
         val iconY=modeRow.top+dp(17f)
         val circleR=dp(16f).coerceAtMost(modeCells[0].width()*.37f)
         p.style=Paint.Style.FILL; p.shader=null
-        p.color=Color.argb((a*229).toInt(),248,248,250)
+        p.color=Color.argb((modeAlpha*229).toInt(),248,248,250)
         c.drawCircle(selectX,iconY,circleR,p)
-        p.style=Paint.Style.STROKE;p.strokeWidth=dp(.65f);p.color=Color.argb((a*100).toInt(),255,255,255)
+        p.style=Paint.Style.STROKE;p.strokeWidth=dp(.65f);p.color=Color.argb((modeAlpha*100).toInt(),255,255,255)
         c.drawCircle(selectX,iconY,circleR,p);p.style=Paint.Style.FILL
         for(i in modeCells.indices) {
             val x=modeCells[i].centerX()+animationOffset
             // Draw both contrast colors, clipped to the actual moving highlight.
-            val light=Color.argb((a*245).toInt(),246,246,250)
-            val dark=Color.argb((a*255).toInt(),38,39,44)
+            val light=Color.argb((modeAlpha*245).toInt(),246,246,250)
+            val dark=Color.argb((modeAlpha*255).toInt(),38,39,44)
             drawIcon(c,5+i,x,iconY,light,.84f)
             val saved=c.save()
             path.reset();path.addCircle(selectX,iconY,circleR,Path.Direction.CW);c.clipPath(path)
             drawIcon(c,5+i,x,iconY,dark,.84f);c.restoreToCount(saved)
             text.textAlign=Paint.Align.CENTER;text.textSize=dp(11f)
-            text.color=Color.argb((a*(if(ringerMode==modeValues[i]) 255 else 190)).toInt(),248,248,250)
+            text.color=Color.argb((modeAlpha*(if(ringerMode==modeValues[i]) 255 else 190)).toInt(),248,248,250)
             c.drawText(modeNames[i],x,modeRow.bottom-dp(4f),text)
         }
         c.restoreToCount(outer)
