@@ -128,21 +128,43 @@ class ModuleMain : XposedModule() {
 }
 
 private class VolumeBurst {
-    var count = 0
-        private set
-    var last = 0L
-        private set
+    private var held = false
+    private var downAt = 0L
+    private var releasedAt = 0L
+    private var last = 0L
+    private var compact = false
+    private var lastState: Any? = null
     fun begin(now: Long): Int {
-        if (count < 3 || now-last > 900L) count = 1
+        if (now-last > 1500L) reset()
         last = now
-        return count
+        return if (compact) 2 else 1
     }
-    fun pulse(now: Long): Int {
-        count = (count+1).coerceIn(1,100)
-        last = now
-        return count
+    fun observe(state: Any?, now: Long): Boolean {
+        if (state == null || state === lastState) return false
+        val type = state.call("getStateType")?.toString() ?: return false
+        val isDown = when(type) {
+            "STATE_KEY_DOWN" -> true
+            "STATE_KEY_UP" -> false
+            "STATE_KEY_EVENT" -> state.call("isKeyDown") as? Boolean ?: return false
+            else -> return false
+        }
+        lastState=state
+        last=now
+        if (!isDown) {
+            if (held) {
+                if (now-downAt <= 240L) releasedAt=now else releasedAt=0L
+                held=false
+            }
+            return false
+        }
+        if (held) return false
+        held=true; downAt=now
+        if (releasedAt != 0L && now-releasedAt in 1L..350L) compact=true
+        releasedAt=0L
+        return true
     }
-    fun reset() { count=0; last=0L }
+    fun count() = if (compact) 2 else 1
+    fun reset() { held=false; downAt=0L; releasedAt=0L; last=0L; compact=false; lastState=null }
 }
 private class VolumeSession(private val dialog: Dialog, private val burst: VolumeBurst) {
     companion object {
@@ -172,22 +194,17 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var oldPadding: IntArray? = null
     private var lastObserved = -1
     private var pressCount = 1
-    private var lastPressAt = 0L
-    private var lastKeyState: Any? = null
     private var lastDirection = 0
-    private val fallbackPress = Runnable {
-        if (!closed && !closing && SystemClock.uptimeMillis()-lastPressAt >= 85L) keyPulse()
+    private fun observeKey(state: Any?) {
+        if (burst.observe(state,SystemClock.uptimeMillis())) {
+            pressCount=burst.count()
+            capsule?.setPressCount(pressCount)
+            Log.d("iOSVolume","Key down; compact=${pressCount>=2}")
+        }
     }
     fun keyPulse() {
-        if (closed || closing || !mediaOnly()) return
-        val now = SystemClock.uptimeMillis()
-        // The controller and Samsung state can report the same physical press.
-        if (now-lastPressAt < 55L) return
-        lastPressAt = now
-        main.removeCallbacks(fallbackPress)
-        pressCount = burst.pulse(now)
-        capsule?.setPressCount(pressCount, lastDirection)
-        Log.d("iOSVolume", "Volume key count: $pressCount")
+        // Controller callbacks may repeat while held. They refresh the level only.
+        if (!closed && !closing && installed) updateVolume()
     }
     private var settings = cachedSettings
     private var latestState: Any? = null
@@ -257,10 +274,18 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private val readinessTimeout = Runnable { if (!closed && !committed) { Log.w("iOSVolume", "No visible glass frame; restoring Samsung panel"); close() } }
     private val tick = Runnable { capture() }
     private fun px(v: Float) = (density * v + .5f).toInt()
+    private fun rememberState(state: Any?) {
+        if (state == null) return
+        val type=state.call("getStateType")?.toString()
+        if (type !in listOf("STATE_KEY_DOWN","STATE_KEY_UP","STATE_KEY_EVENT") &&
+            (state.call("getActiveStream") as? Int ?: -1) >= 0) latestState=state
+    }
     private fun mediaOnly(): Boolean {
         val panel = dialog.field("panelView") ?: return false
-        val state = latestState ?: panel.field("panelState") ?: return false
-        val active = (state.call("getActiveStream") as? Int)?.takeIf { it >= 0 }
+        val nativeState = panel.field("panelState")
+        val state = latestState ?: nativeState ?: return false
+        val active = (latestState.call("getActiveStream") as? Int)?.takeIf { it >= 0 }
+            ?: (nativeState.call("getActiveStream") as? Int)?.takeIf { it >= 0 }
             ?: (panel.field("activeStream") as? Int) ?: return false
         if (active != AudioManager.STREAM_MUSIC || keyguard.isKeyguardLocked) return false
         if (state.call("isExpanded") == true || state.call("isDualAudio") == true || panel.field("isDualViewEnabled") == true || panel.field("isLockscreen") == true) return false
@@ -268,7 +293,6 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     fun begin() {
         startedAt = SystemClock.uptimeMillis()
-        lastPressAt = startedAt
         pressCount = burst.begin(startedAt)
         runCatching {
             dialog.context.contentResolver.registerContentObserver(VolumeSettings.URI, false, settingsObserver)
@@ -287,7 +311,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     fun panelUpdated(state: Any?) {
         if (closed || closing) return
-        if (state != null) latestState = state
+        rememberState(state)
+        observeKey(state)
         if (!installed) { main.removeCallbacks(prepare); main.post(prepare) }
         else if (mediaOnly()) updateVolume()
     }
@@ -308,17 +333,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     fun isActive(): Boolean = !closed && !closing
     fun sync(state: Any? = null) {
         if (closed || closing) return
-        if (state != null) latestState = state
-        if (state != null && state !== lastKeyState &&
-            state.call("getStateType")?.toString() == "STATE_KEY_EVENT" &&
-            state.call("isKeyDown") == true) {
-            lastKeyState = state
-            keyPulse()
-        }
+        rememberState(state)
+        observeKey(state)
         if (!installed) { main.removeCallbacks(prepare); main.post(prepare); return }
         if (!mediaOnly()) {
             // During initial layout a transient stale state must not kill the first press.
-            if (committed) close()
+            // Key events may carry a transient stream. Recheck the real panel
+            // instead of immediately restoring and reopening mid-animation.
             return
         }
         updateVolume()
@@ -331,12 +352,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 lastObserved = current
                 if (previous >= 0) lastDirection = current.compareTo(previous)
                 capsule?.setVolume(current.toFloat() / maxVolume)
-                // Fallback for firmware that does not forward key state / FROM_KEY.
-                // Never count a key callback and its volume change as two presses.
-                if (previous >= 0 && SystemClock.uptimeMillis()-lastPressAt >= 85L) {
-                    main.removeCallbacks(fallbackPress)
-                    main.postDelayed(fallbackPress, 55L)
-                }
+
             }
         } catch (e: Throwable) { Log.e("iOSVolume", "Volume update", e) }
     }
@@ -345,7 +361,6 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val level = (value.coerceIn(0f, 1f) * maxVolume + .5f).toInt()
         if (lastObserved != level) {
             lastObserved = level
-            main.removeCallbacks(fallbackPress)
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
         }
     }
@@ -364,7 +379,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             return
         }
         try {
-            if (!dialog.isShowing || !mediaOnly() || !ScreenCaptureBridge.isAvailable) { close(); return }
+            if (!dialog.isShowing) { close(); return }
+            if (!mediaOnly()) { main.postDelayed(tick,100L); return }
+            if (!ScreenCaptureBridge.isAvailable) { retry(); return }
             val root = window?.decorView as? FrameLayout ?: run { close(); return }
             val surface = root.call("getViewRootImpl").call("getSurfaceControl") as? SurfaceControl
             if (surface == null || !surface.isValid) { retry(); return }
@@ -383,7 +400,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                         pending = false
                         if (bitmap == null || bitmap.width < 2 || bitmap.height < 2) { retry(); return@post }
                         try {
-                            if (!mediaOnly() || !dialog.isShowing) { close(); return@post }
+                            if (!dialog.isShowing) { close(); return@post }
+                            if (!mediaOnly()) { main.postDelayed(tick,100L); return@post }
                             if (!committed || !installed || closing) return@post
                             // Some Samsung captureDisplay variants return the entire display even when a crop was requested.
                             // Validate the returned size before mapping pixels to the capsule.
@@ -405,8 +423,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         } catch (e: Throwable) { Log.e("iOSVolume", "Capture failed", e); close() }
     }
     private fun retry() {
-        if (++misses >= 3 && !hasBackdrop) { Log.w("iOSVolume", "Capture unavailable; restoring stock panel"); close() }
-        else main.postDelayed(tick, if (hasBackdrop) 300L else 45L)
+        if (++misses >= 3 && !hasBackdrop) {
+            Log.w("iOSVolume", "Capture unavailable; retaining visible translucent capsule")
+            main.postDelayed(tick, 400L)
+        } else main.postDelayed(tick, if (hasBackdrop) 300L else 45L)
     }
     private fun install(root: FrameLayout) {
         val w = window ?: error("No volume window")
@@ -415,8 +435,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val v = CapsuleView(dialog.context, initialVolume, ::adjust, ::close, ::confirmFrame)
         v.setStyle(settings)
         v.onExpandedByTouch = {
-            pressCount = 0; burst.reset(); lastPressAt = SystemClock.uptimeMillis()
-            main.removeCallbacks(fallbackPress)
+            pressCount = 1; burst.reset()
         }
         oldAttrs = WindowManager.LayoutParams().apply { copyFrom(w.attributes) }
         oldBackground = root.background
@@ -429,6 +448,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         oldPadding = intArrayOf(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom)
         decor = root
         installed = true
+        root.setPadding(0,0,0,0)
         root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
         capsule = v
         // Do not hide any native children until a visible glass frame is confirmed.
@@ -443,7 +463,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             setBlurBehindRadius(0)
         }
         main.postDelayed(readinessTimeout, 650L)
-        v.open(pressCount >= 3)
+        v.open(pressCount >= 2)
         v.setPressCount(pressCount)
         main.post(sampleVolume)
     }
@@ -457,11 +477,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             || root.alpha < .12f || root.width < px(76f) || root.height < px(205f)) return
         // If Samsung moved or resized the dialog again, abort instead of hiding its UI.
         val screen = IntArray(2); root.getLocationOnScreen(screen)
-        val target = planned()
-        // SystemUI can apply a temporary entrance translation; the native window
-        // layout must be correct, but its animation need not have settled.
-        if (kotlin.math.abs(screen[0] - target.left) > px(55f) ||
-            kotlin.math.abs(screen[1] - target.top) > px(72f)) return
+        // Samsung's native entrance translation can be large. Validate the
+        // actual drawn view and window size, not its transient screen coordinates.
+        if (window?.attributes?.width != px(100f) || window?.attributes?.height != px(230f)) return
         try {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             if (oldBlurRadius != null) window?.setBackgroundBlurRadius(0)
@@ -512,7 +530,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     fun close() {
         if (closed) return
-        closed = true; pending = false; serial++; main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume); main.removeCallbacks(fallbackPress)
+        closed = true; pending = false; serial++; main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume)
         stopWatchingFirstDraw()
         if (observerRegistered) runCatching { dialog.context.contentResolver.unregisterContentObserver(settingsObserver) }
         observerRegistered = false; settingsSerial++
@@ -521,7 +539,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         originals.forEach { (v, state) -> v.alpha = state.alpha; v.visibility = state.visibility }; originals.clear()
         if (installed) {
             runCatching { if (committed) { window?.setBackgroundDrawable(oldBackground); decor?.background = oldBackground; decor?.foreground = oldForeground; decor?.elevation = oldElevation; decor?.translationZ = oldTranslationZ; decor?.outlineProvider = oldOutline; decor?.clipToOutline = oldClipToOutline; oldBlurRadius?.let { window?.setBackgroundBlurRadius(it) }; oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) } } }
-            runCatching { oldAttrs?.let { window?.attributes = it } }
+            runCatching { oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) }; oldAttrs?.let { window?.attributes = it } }
             decor?.requestLayout(); decor?.invalidate()
         }
         installed = false; committed = false; decor = null

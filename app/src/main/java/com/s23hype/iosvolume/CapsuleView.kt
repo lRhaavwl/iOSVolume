@@ -29,7 +29,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var scale = 1f
     private var scaleY = 1f
     private var frame: Bitmap? = null
-    private val glassStyle = LiquidGlassStyle(refraction=1.55f,reflection=.50f,rim=.40f,shadow=1.4f)
+    private val glassStyle = LiquidGlassStyle(refraction=1.10f,reflection=.35f,rim=.35f,shadow=1.15f)
     private val radii = FloatArray(4)
     private val lastShape = RectF()
     private var backdropDirty = true
@@ -79,7 +79,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun markHandedOff() { handedOff = true }
     fun open(startCompact: Boolean = false) {
         shown = .92f; expanded = if (startCompact) 0f else .55f; showTarget = 1f
-        compactMode = startCompact; presses = if (startCompact) 3 else 1
+        compactMode = startCompact; presses = if (startCompact) 2 else 1
         expandTarget = if (startCompact) 0f else 1f
         stretch = 0f; stretchVelocity = 0f; stretchTarget = 0f; stretchUntil = 0L
         pulseEdge()
@@ -91,7 +91,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         start()
     }
     fun collapse() {
-        expandTarget = 0f; showTarget = 0f
+        // Normal dismiss slides away without entering edge mode.
+        showTarget = 0f
         stretchTarget = 0f; stretchUntil = 0L; edgePulseTarget = 0f; edgeUntil = 0L; start()
     }
     fun dispose() { ticking = false; removeCallbacks(step); removeCallbacks(compact); frame = null; backgroundShader = null }
@@ -109,7 +110,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun setPressCount(count: Int, direction: Int = 0) {
         if (dragging || showTarget == 0f) return
         presses = count.coerceAtLeast(1)
-        if (presses >= 3) compactMode = true
+        if (presses >= 2) compactMode = true
         expandTarget = if (compactMode) 0f else 1f
         if (direction != 0 || count > 1) pulseEdge()
         if (direction != 0) {
@@ -161,22 +162,21 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val progress = level.coerceIn(0f,1f)
         val expansion = t.coerceIn(0f,1f)
         // Compact state is a rounded glass tab, partially tucked into the edge.
-        val w = dp(lerp(25f,58f,t) - 1.4f*abs(elastic)*expansion) * lerp(.90f,1f,vis)
-        val baseH = dp(lerp(82f,166f,t) + 7f*progress*expansion)
-        val fromEdge = dp(lerp(8f,43f,t)) - (1f-vis)*dp(13f)
+        val w = dp(lerp(8f,58f,t) - 1.4f*abs(elastic)*expansion) * lerp(.90f,1f,vis)
+        val baseH = dp(lerp(108f,166f,t) + 7f*progress*expansion)
+        val fromEdge = dp(lerp(5f,43f,t)) - (1f-vis)*dp(80f)
         val centerX = if (rightSide) width-fromEdge else fromEdge
         // Both directions elongate the capsule; downward feedback no longer shortens it.
         val strength = lerp(.22f,1f,expansion)
         val up = max(elastic,0f)*dp(17f)*strength
         val down = max(-elastic,0f)*dp(17f)*strength
-        val anchor = dp(lerp(159f,198f,expansion))
+        val anchor = dp(lerp(170f,198f,expansion))
         val bottom = anchor+down
         val top = anchor-baseH-up
         shape.set(centerX-w*.5f,top,centerX+w*.5f,bottom)
         val h = shape.height()
         val radius = w*.5f
         clip.reset(); clip.addRoundRect(shape,radius,radius,Path.Direction.CW)
-        drawEdgePulse(c, expansion, vis, shape.centerY())
         val shader = backgroundShader
         val geometryChanged = shape != lastShape
         if (geometryChanged || rimShader == null) {
@@ -197,7 +197,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             }
             if (geometryChanged || backdropDirty) {
                 radii.fill(radius)
-                LiquidGlassShader.update(glass,shape.left,shape.top,w,h,radii,Color.argb(27,36,34,30),glassStyle,d)
+                LiquidGlassShader.update(glass,shape.left,shape.top,w,h,radii,Color.argb(48,40,40,42),glassStyle,d)
                 backdropDirty=false
             }
             p.color=Color.WHITE; p.shader=glass; p.alpha=(vis*255).toInt()
@@ -207,7 +207,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         }
         c.drawRoundRect(shape,radius,radius,p); p.shader=null
         val fillTop = shape.bottom - h*level.coerceIn(0f,1f)
-        p.color=Color.argb((vis*244).toInt(),255,255,255)
+        p.color=Color.argb((vis*255).toInt(),250,250,248)
         c.drawRect(shape.left,fillTop,shape.right,shape.bottom,p)
         c.restoreToCount(saved)
         p.style=Paint.Style.STROKE; p.strokeWidth=dp(.7f)
@@ -217,11 +217,14 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         if (expansion>.35f && vis>.01f) {
             val a=vis*((expansion-.35f)/.65f).coerceIn(0f,1f)
             val centerX=shape.centerX()
-            val centerY=shape.bottom-h*.22f
+            val centerY=shape.bottom-h*.19f
             val inFill=((centerY-fillTop)/dp(18f)+.5f).coerceIn(0f,1f)
             p.color=if (cyan) Color.argb((a*245).toInt(),0,185,215)
                 else Color.argb((a*205).toInt(),lerp(238f,87f,inFill).toInt(),lerp(237f,86f,inFill).toInt(),lerp(229f,84f,inFill).toInt())
-            speaker.draw(c,centerX,centerY,dp(.95f)*lerp(.85f,1f,expansion),level,p.color)
+            val iconSave=c.save()
+            c.clipPath(clip)
+            speaker.draw(c,centerX,centerY,dp(.84f)*expansion,level,p.color)
+            c.restoreToCount(iconSave)
         }
     }
     private fun drawEdgePulse(c: Canvas, expansion: Float, vis: Float, cy: Float) {

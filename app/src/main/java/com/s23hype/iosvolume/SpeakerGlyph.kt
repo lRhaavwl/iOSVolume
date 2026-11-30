@@ -1,42 +1,39 @@
 package com.s23hype.iosvolume
-
 import android.graphics.*
-import kotlin.math.*
 
-/** Filled, rounded speaker with concentric wave geometry shared by panel and preview. */
 internal class SpeakerGlyph {
-    private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+    private val p=Paint(Paint.ANTI_ALIAS_FLAG)
     private val body=Path().apply {
-        moveTo(-13f,-4.6f); quadTo(-13f,-6f,-11.4f,-6f)
-        lineTo(-7.2f,-6f); lineTo(-1.2f,-10f)
-        quadTo(1.5f,-11.6f,1.5f,-8.6f)
-        lineTo(1.5f,8.6f); quadTo(1.5f,11.6f,-1.2f,10f)
-        lineTo(-7.2f,6f); lineTo(-11.4f,6f)
-        quadTo(-13f,6f,-13f,4.6f); close()
+        moveTo(-11f,-4.8f); quadTo(-12.5f,-4.8f,-12.5f,-3.1f)
+        lineTo(-12.5f,3.1f); quadTo(-12.5f,4.8f,-11f,4.8f)
+        lineTo(-7f,4.8f); lineTo(-1.1f,9.3f)
+        quadTo(1.1f,10.9f,1.1f,8.1f)
+        lineTo(1.1f,-8.1f); quadTo(1.1f,-10.9f,-1.1f,-9.3f)
+        lineTo(-7f,-4.8f); close()
     }
-    private val muteCut=Path().apply {
+    private val cut=Path().apply {
         moveTo(-15f,-10f); lineTo(-11f,-14f); lineTo(14f,10f); lineTo(10f,14f); close()
     }
     fun draw(c:Canvas,x:Float,y:Float,scale:Float,volume:Float,color:Int) {
         val muted=volume<.015f
-        val wave1=((volume-.015f)/.08f).coerceIn(0f,1f)
-        val wave2=((volume-.22f)/.22f).coerceIn(0f,1f)
-        val wave3=((volume-.62f)/.20f).coerceIn(0f,1f)
-        val right=if(muted) 11f else 1.5f+5.5f*wave1+5f*wave2+4.5f*wave3
+        val a1=((volume-.015f)/.08f).coerceIn(0f,1f)
+        val a2=((volume-.28f)/.23f).coerceIn(0f,1f)
+        val a3=((volume-.65f)/.24f).coerceIn(0f,1f)
+        val right=if(muted) 12f else 1.1f+6.4f*a1+4f*a2+4f*a3
         val save=c.save()
-        c.translate(x,y); c.scale(scale,scale); c.translate(-(-13f+right)*.5f,0f)
-        paint.color=color; paint.style=Paint.Style.FILL
+        c.translate(x,y); c.scale(scale,scale); c.translate(-(-12.5f+right)*.5f,0f)
+        p.color=color; p.style=Paint.Style.FILL
         if(muted) {
-            val cut=c.save(); c.clipOutPath(muteCut); c.drawPath(body,paint); c.restoreToCount(cut)
-            paint.style=Paint.Style.STROKE; paint.strokeCap=Paint.Cap.ROUND; paint.strokeWidth=2.6f
-            c.drawLine(-12f,-11f,10f,11f,paint)
+            val cs=c.save(); c.clipOutPath(cut); c.drawPath(body,p); c.restoreToCount(cs)
+            p.style=Paint.Style.STROKE; p.strokeWidth=2.6f; p.strokeCap=Paint.Cap.ROUND
+            c.drawLine(-12f,-11f,11f,11f,p)
         } else {
-            c.drawPath(body,paint)
-            paint.style=Paint.Style.STROKE; paint.strokeWidth=2.5f; paint.strokeCap=Paint.Cap.ROUND
+            c.drawPath(body,p)
+            p.style=Paint.Style.STROKE; p.strokeWidth=2.8f; p.strokeCap=Paint.Cap.ROUND
             val alpha=Color.alpha(color)
-            paint.alpha=(alpha*wave1).toInt(); c.drawArc(-3f,-6f,6f,6f,-48f,96f,false,paint)
-            paint.alpha=(alpha*wave2).toInt(); c.drawArc(-6f,-11f,11f,11f,-48f,96f,false,paint)
-            paint.alpha=(alpha*wave3).toInt(); c.drawArc(-9f,-16f,16f,16f,-45f,90f,false,paint)
+            p.alpha=(alpha*a1).toInt(); c.drawArc(-4f,-5f,6f,5f,-48f,96f,false,p)
+            p.alpha=(alpha*a2).toInt(); c.drawArc(-8f,-9.2f,10f,9.2f,-47f,94f,false,p)
+            p.alpha=(alpha*a3).toInt(); c.drawArc(-12f,-13.4f,14f,13.4f,-46f,92f,false,p)
         }
         c.restoreToCount(save)
     }

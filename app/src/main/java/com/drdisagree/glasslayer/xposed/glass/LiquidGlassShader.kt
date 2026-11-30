@@ -7,7 +7,7 @@ object LiquidGlassShader {
 
     private const val REFRACTION_RATIO = 0.18f
     private const val MAX_EDGE_PX = 40f
-    private const val DISPERSION = 0.06f
+    private const val DISPERSION = 0.012f
     private const val SATURATION = 1.15f
     private const val RIM_WIDTH = 2.5f
 
