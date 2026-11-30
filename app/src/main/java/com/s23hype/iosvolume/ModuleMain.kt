@@ -265,10 +265,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if (burst.observe(state,SystemClock.uptimeMillis())) {
             lastKeyActivity=SystemClock.uptimeMillis()
             pressCount=burst.count()
-            if(mixer==null) { capsule?.setPressCount(pressCount); if(committed){ownDismissAfterMixer=true;refreshPostMixerDismiss()} }
+            if(mixer==null) { if(committed){ownDismissAfterMixer=true;refreshPostMixerDismiss()} }
             else if(!mixerClosing) {
-                if(pressCount>=2) restoreCapsule(true, true)
-                else touchMixerTimeout()
+                touchMixerTimeout()
             }
             Log.d("iOSVolume","Key down; compact=${pressCount>=2}")
         }
@@ -277,9 +276,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         // The first key shows the full HUD; sustained hardware input can morph it into the edge state.
         if (!closed && !closing && installed) {
             lastKeyActivity=SystemClock.uptimeMillis()
-            if(mixer==null && burst.repeat(lastKeyActivity)) {
-                pressCount=burst.count();capsule?.setPressCount(pressCount)
-            }
+            // Keep the selected HUD state during hardware repeats; touch owns expansion.
             if(committed && mixer==null) { ownDismissAfterMixer=true; refreshPostMixerDismiss() }
             if(mixer!=null && !mixerClosing) touchMixerTimeout()
             else refreshPostMixerDismiss()
@@ -379,17 +376,26 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private val finishDismiss=Runnable {
         if(!closed && mixer==null && dialog.isShowing) runCatching { dialog.dismiss() }
     }
-    private val postMixerDismiss=Runnable {
-        if(!closed && mixer==null && dialog.isShowing) {
-            ownDismissAfterMixer=false
-            runCatching { dialog.field("panelView").call("startDismissAnimation") }
-            main.postDelayed(finishDismiss,600L)
+    private val postMixerDismiss=Runnable { advanceHudTimeout() }
+    private fun advanceHudTimeout() {
+        if(closed || closing || mixer!=null || !dialog.isShowing)return
+        val v=capsule ?: return
+        if(v.touchInProgress()) {refreshPostMixerDismiss();return}
+        if(!v.isCompact()) {
+            v.shrinkToEdge()
+            refreshPostMixerDismiss()
+            return
         }
+        ownDismissAfterMixer=false
+        runCatching { dialog.field("panelView").call("startDismissAnimation") }
+        main.postDelayed(finishDismiss,450L)
     }
     private fun refreshPostMixerDismiss() {
         if(ownDismissAfterMixer && mixer==null && !closed && !closing) {
             main.removeCallbacks(postMixerDismiss)
-            main.postDelayed(postMixerDismiss,if(pressCount>=2) 2600L else 3200L)
+            if(capsule?.touchInProgress()==true)return
+            val delay=if(capsule?.isCompact()==true)1500L else 1800L
+            main.postDelayed(postMixerDismiss,delay)
         }
     }
     private fun mixerAllowed() = !keyguard.isKeyguardLocked &&
@@ -718,6 +724,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         v.onLongPress = { openMixer() }
         v.onExpandedByTouch = {
             pressCount = 1; burst.reset()
+            ownDismissAfterMixer=true
+            main.removeCallbacks(postMixerDismiss);main.removeCallbacks(finishDismiss)
+        }
+        v.onAdjustmentFinished = {
+            pressCount=2;ownDismissAfterMixer=true;refreshPostMixerDismiss()
         }
         oldAttrs = WindowManager.LayoutParams().apply { copyFrom(w.attributes) }
         oldBackground = root.background
@@ -754,8 +765,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         root.alpha=1f
         if (oldBlurRadius != null) w.setBackgroundBlurRadius(0)
         main.postDelayed(readinessTimeout, 650L)
-        v.open(pressCount>=2)
-        v.setPressCount(pressCount)
+        v.open(settings.thinFirst)
         main.post(sampleVolume)
     }
     private fun confirmFrame() {
@@ -790,6 +800,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             main.removeCallbacks(readinessTimeout)
             // Never sample the native panel during the initial handoff.
             main.postDelayed(tick, 8L)
+            ownDismissAfterMixer=true;refreshPostMixerDismiss()
             Log.i("iOSVolume", "Visible capsule confirmed; starting glass capture")
             // Single press opens the normal capsule; double tap enters edge mode.
             // Mixer opens only on an explicit hold on the capsule.

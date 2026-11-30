@@ -17,6 +17,7 @@ class MainActivity : Activity() {
     private lateinit var height: SeekBar
     private lateinit var cyan: Switch
     private lateinit var motion: RadioGroup
+    private lateinit var startup: RadioGroup
     private var state = VolumeSettings()
     private var updating = false
     private fun dp(v: Int) = (v*resources.displayMetrics.density+.5f).toInt()
@@ -32,6 +33,7 @@ class MainActivity : Activity() {
         height.progress=(state.height*100).toInt()
         cyan.isChecked=state.cyan
         motion.check(4100+state.motion)
+        startup.check(if(state.thinFirst)4200 else 4201)
         preview.state=state; preview.invalidate()
         updating=false
     }
@@ -60,6 +62,16 @@ class MainActivity : Activity() {
         body.addView(height)
         cyan=Switch(this).apply { text="Cyan speaker icon"; setTextColor(Color.WHITE); setOnCheckedChangeListener { _,checked -> if(!updating) update(state.copy(cyan=checked)) } }
         body.addView(cyan)
+        body.addView(text("First volume bar",18f))
+        startup=RadioGroup(this).apply {
+            orientation=RadioGroup.VERTICAL
+            listOf("Thin bar first", "Full bar first").forEachIndexed { i,title ->
+                addView(RadioButton(this@MainActivity).apply { id=4200+i;text=title;setTextColor(Color.WHITE) })
+            }
+            setOnCheckedChangeListener { _,id -> if(!updating && id in 4200..4201)update(state.copy(thinFirst=id==4200)) }
+        }
+        body.addView(startup)
+        body.addView(text("Tap the thin bar to expand. Release after adjusting to return to the edge.",13f,0xffaaaaaa.toInt()))
         body.addView(text("Volume animation",18f))
         motion=RadioGroup(this).apply {
             orientation=RadioGroup.VERTICAL
@@ -87,7 +99,7 @@ private class PositionPreview(context: Context, val changed:(VolumeSettings)->Un
         phone.set(width/2f-w/2f,height*.03f,width/2f+w/2f,height*.03f+h)
         val radius=w*.12f
         p.color=0xff25272d.toInt(); c.drawRoundRect(phone,radius,radius,p)
-        val barW=w*.15f; val barH=h*.25f
+        val barW=w*(if(state.thinFirst).023f else .15f); val barH=h*.25f
         val x=if(state.right) phone.right-barW-w*.035f else phone.left+w*.035f
         val top=phone.top+h*.065f+(h*.83f-barH)*state.height
         capsule.set(x,top,x+barW,top+barH)
@@ -95,7 +107,7 @@ private class PositionPreview(context: Context, val changed:(VolumeSettings)->Un
         clip.reset(); clip.addRoundRect(capsule,barW/2,barW/2,Path.Direction.CW)
         val save=c.save(); c.clipPath(clip); p.color=Color.WHITE; c.drawRect(x,top+barH*.48f,x+barW,top+barH,p); c.restoreToCount(save)
         p.color=if(state.cyan) 0xff00bed7.toInt() else 0xff777777.toInt()
-        speaker.draw(c,capsule.centerX(),capsule.bottom-barH*.22f,barW/58f*.95f,.52f,p.color)
+        if(!state.thinFirst)speaker.draw(c,capsule.centerX(),capsule.bottom-barH*.22f,barW/58f*.95f,.52f,p.color)
     }
     override fun onTouchEvent(e: MotionEvent):Boolean {
         if(e.actionMasked==MotionEvent.ACTION_DOWN || e.actionMasked==MotionEvent.ACTION_MOVE) {

@@ -46,6 +46,15 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var presses = 1
     private var handedOff = false
     var onExpandedByTouch: (() -> Unit)? = null
+    var onAdjustmentFinished: (() -> Unit)? = null
+    fun isCompact():Boolean=compactMode
+    fun touchInProgress():Boolean=dragging || longFired
+    fun shrinkToEdge() {
+        if(showTarget==0f || compactMode)return
+        compactMode=true;presses=2;expandTarget=0f
+        stretchTarget=0f;stretchUntil=0L;holdTarget=0f;shapeVelocity=0f
+        start()
+    }
     var onLongPress: (() -> Unit)? = null
     private var downX=0f
     private var longFired=false
@@ -109,7 +118,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun clearBackdrop() { frame = null; backgroundShader = null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
     fun open(startCompact: Boolean = false) {
-        shown = .14f; expanded = if (startCompact) 0f else .56f; showTarget = 1f
+        shown = .18f; expanded = if (startCompact) 0f else .70f; showTarget = 1f
         holdSqueeze=0f;holdTarget=0f;holdVelocity=0f
         shapeVelocity=0f; showVelocity=0f; removeCallbacks(compact)
         liquid.reset(level);waveMoving=false
@@ -194,7 +203,9 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             val dt = elapsed / steps
             repeat(steps) {
                 velocity += ((target-level)*920f - velocity*51f)*dt; level += velocity*dt
-                shapeVelocity += ((expandTarget-expanded)*520f - shapeVelocity*34f)*dt; expanded += shapeVelocity*dt
+                val stiffness=if(compactMode)1050f else 740f
+                val damping=if(compactMode)55f else 42f
+                shapeVelocity += ((expandTarget-expanded)*stiffness - shapeVelocity*damping)*dt; expanded += shapeVelocity*dt
                 showVelocity += ((showTarget-shown)*650f - showVelocity*42f)*dt; shown += showVelocity*dt
                 stretchVelocity += ((stretchTarget-stretch)*650f - stretchVelocity*34f)*dt
                 stretch += stretchVelocity*dt
@@ -226,7 +237,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         // Compact state is a rounded glass tab, partially tucked into the edge.
         val w = dp(lerp(7.5f,58f,t) - 1.4f*abs(elastic)*expansion) * lerp(.96f,1f,vis)
         val baseH = dp(lerp(146f,166f,t) + 7f*progress*expansion)
-        val fromEdge = dp(lerp(7f,43f,t)) - (1f-vis)*dp(lerp(5f,12f,expansion))
+        val fromEdge = dp(lerp(7f,43f,t)) - (1f-vis)*dp(lerp(11f,14f,expansion))
         val centerX = if (rightSide) width-fromEdge else fromEdge
         // Both directions elongate the capsule; downward feedback no longer shortens it.
         val strength = lerp(.22f,1f,expansion)
@@ -321,11 +332,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         when(e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if(!(shape.contains(e.x,e.y) || (compactMode && e.y>=shape.top-dp(10f) && e.y<=shape.bottom+dp(10f) && abs(e.x-shape.centerX())<=dp(24f)))) return false
+                val wasCompact=compactMode
                 dragging=true; compactMode=false; presses=0; edgePulseTarget=0f; edgeUntil=0L
                 onExpandedByTouch?.invoke(); removeCallbacks(compact); expandTarget=1f
                 hasDragged=false; downX=e.x; downY=e.y; downLevel=level; longFired=false
                 removeCallbacks(longPress)
-                postDelayed(longPress,430L)
+                if(!wasCompact)postDelayed(longPress,430L)
                 start(); return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -348,11 +360,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             }
             MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
-                if(longFired) { if(e.actionMasked==MotionEvent.ACTION_CANCEL)removeCallbacks(openAfterHaptic); longFired=false; return true }
+                if(longFired) { if(e.actionMasked==MotionEvent.ACTION_CANCEL){removeCallbacks(openAfterHaptic);holdTarget=0f;start()}; longFired=false; return true }
                 if(dragging) {
                     dragging=false; stretchTarget=0f; stretchUntil=0L; start()
                     
-                    if(!hasDragged && e.actionMasked==MotionEvent.ACTION_UP) performClick()
+                    if(hasDragged && e.actionMasked==MotionEvent.ACTION_UP) { shrinkToEdge();onAdjustmentFinished?.invoke() }
+                    else if(!hasDragged && e.actionMasked==MotionEvent.ACTION_UP) performClick()
                     return true
                 }
             }
