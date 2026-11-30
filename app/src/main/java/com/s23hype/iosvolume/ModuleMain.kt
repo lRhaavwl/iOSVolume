@@ -91,13 +91,14 @@ private class VolumeSession(private val dialog: Dialog) {
     private var hasBackdrop = false
     private var closing = false
     private var oldForeground: android.graphics.drawable.Drawable? = null
+    private var oldBlurRadius: Int? = null
     private var startedAt = 0L
     private var oldPadding: IntArray? = null
     private var lastObserved = -1
     private val prepare = Runnable { preparePanel() }
     private val sampleVolume = object : Runnable {
         override fun run() {
-            if (closed || !installed) return
+            if (closed || closing || !installed) return
             updateVolume()
             main.postDelayed(this, 48L)
         }
@@ -142,7 +143,7 @@ private class VolumeSession(private val dialog: Dialog) {
         } catch (e: Throwable) { Log.e("iOSVolume", "Prepare failed", e); close() }
     }
     fun sync() {
-        if (closed) return
+        if (closed || closing) return
         if (!installed) { main.removeCallbacks(prepare); main.post(prepare); return }
         if (!mediaOnly()) { close(); return }
         updateVolume()
@@ -226,6 +227,7 @@ private class VolumeSession(private val dialog: Dialog) {
         oldAttrs = WindowManager.LayoutParams().apply { copyFrom(w.attributes) }
         oldBackground = root.background
         oldForeground = root.foreground
+        oldBlurRadius = (w.call("getBackgroundBlurRadius") as? Int) ?: (w.field("mBackgroundBlurRadius") as? Int)
         oldPadding = intArrayOf(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom)
         decor = root
         installed = true
@@ -259,7 +261,7 @@ private class VolumeSession(private val dialog: Dialog) {
             kotlin.math.abs(screen[1] - target.top) > px(48f)) return
         try {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            window?.setBackgroundBlurRadius(0)
+            if (oldBlurRadius != null) window?.setBackgroundBlurRadius(0)
             root.background = null
             root.foreground = null
             root.setPadding(0, 0, 0, 0)
@@ -303,7 +305,7 @@ private class VolumeSession(private val dialog: Dialog) {
         capsule?.dispose(); capsule?.let { decor?.removeView(it) }; capsule = null
         originals.forEach { (v, alpha) -> v.alpha = alpha }; originals.clear()
         if (installed) {
-            runCatching { if (committed) { window?.setBackgroundDrawable(oldBackground); decor?.background = oldBackground; decor?.foreground = oldForeground; oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) } } }
+            runCatching { if (committed) { window?.setBackgroundDrawable(oldBackground); decor?.background = oldBackground; decor?.foreground = oldForeground; oldBlurRadius?.let { window?.setBackgroundBlurRadius(it) }; oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) } } }
             runCatching { oldAttrs?.let { window?.attributes = it } }
             decor?.requestLayout(); decor?.invalidate()
         }

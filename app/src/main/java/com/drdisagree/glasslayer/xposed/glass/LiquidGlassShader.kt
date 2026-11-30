@@ -62,6 +62,13 @@ object LiquidGlassShader {
             float dist = length(q);
             float d = dist - radius;
             float2 normal = q / max(dist, 0.0001);
+            // Keep the upstream rounded-box path for non-capsule/joined geometry.
+            if (join > 0.5 || abs(radii.x - radius) > 0.5) {
+                float2 e = float2(1.0, 0.0);
+                d = shape(coord);
+                normal = float2(shape(coord + e.xy) - shape(coord - e.xy), shape(coord + e.yx) - shape(coord - e.yx));
+                normal = normal / max(length(normal), 0.0001);
+            }
 
             float band = clamp(1.0 + d / max(edge, 1.0), 0.0, 1.0);
             float bend = band * band * band;
