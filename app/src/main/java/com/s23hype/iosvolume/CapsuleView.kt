@@ -14,6 +14,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shape = RectF()
     private val clip = Path()
+    private val thinFill=Path()
+    private val fillBounds=RectF()
     private val liquid = LiquidFill()
     private var motionStyle=1
     private var waveMoving=false
@@ -125,7 +127,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun clearBackdrop() { frame = null; backgroundShader = null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
     fun open(startCompact: Boolean = false) {
-        shown = .12f; expanded = if (startCompact) 0f else .48f; showTarget = 1f
+        shown = .04f; expanded = if (startCompact) 0f else 1f; showTarget = 1f
         holdSqueeze=0f;holdTarget=0f;holdVelocity=0f
         shapeVelocity=0f; showVelocity=0f; removeCallbacks(compact)
         liquid.reset(level);waveMoving=false
@@ -210,11 +212,13 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             val dt = elapsed / steps
             repeat(steps) {
                 velocity += ((target-level)*610f - velocity*43f)*dt; level += velocity*dt
-                val stiffness=if(compactMode)460f else 350f
-                val damping=if(compactMode)40f else 33f
+                val stiffness=if(compactMode)530f else 405f
+                val damping=if(compactMode)39f else 34f
                 shapeVelocity += ((expandTarget-expanded)*stiffness - shapeVelocity*damping)*dt; expanded += shapeVelocity*dt
-                showVelocity += ((showTarget-shown)*320f - showVelocity*31f)*dt; shown += showVelocity*dt
-                stretchVelocity += ((stretchTarget-stretch)*390f - stretchVelocity*29f)*dt
+                val revealK=if(showTarget==0f)470f else 365f
+                val revealD=if(showTarget==0f)39f else 32f
+                showVelocity += ((showTarget-shown)*revealK - showVelocity*revealD)*dt; shown += showVelocity*dt
+                stretchVelocity += ((stretchTarget-stretch)*330f - stretchVelocity*26f)*dt
                 stretch += stretchVelocity*dt
                 edgeVelocity += ((edgePulseTarget-edgePulse)*820f-edgeVelocity*39f)*dt
                 edgePulse += edgeVelocity*dt
@@ -234,30 +238,32 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     }
     private fun drawCapsule(c: Canvas) {
         check(c.isHardwareAccelerated)
-        val t = expanded.coerceIn(0f,1.06f); val vis = shown.coerceIn(0f,1f)
+        val t = expanded.coerceIn(0f,1f); val vis = shown.coerceIn(0f,1f)
         // Recompute geometry so refraction, rim, fill and icon all follow the stretch.
         val elastic = stretch.coerceIn(-1.12f,1.12f)
         // Reference: the lower cap is nearly stationary; the upper cap rises
         // as volume changes and the body expands horizontally from its center.
         val progress = level.coerceIn(0f,1f)
         val expansion = t.coerceIn(0f,1f)
-        // Compact state is a rounded glass tab, partially tucked into the edge.
-        val w = dp(lerp(7.5f,58f,t) - 1.4f*abs(elastic)*expansion) * lerp(.96f,1f,vis)
-        val baseH = dp(lerp(146f,166f,t) + 7f*progress*expansion)
-        val fromEdge = dp(lerp(7f,43f,t)) - (1f-vis)*dp(lerp(11f,14f,expansion))
-        val centerX = if (rightSide) width-fromEdge else fromEdge
-        // Both directions elongate the capsule; downward feedback no longer shortens it.
-        val strength = lerp(.22f,1f,expansion)
-        val up = max(elastic,0f)*dp(17f)*strength
-        val down = max(-elastic,0f)*dp(17f)*strength
-        val anchor = dp(198f)
-        val bottom = anchor+down
-        val top = anchor-baseH-up
-        val reveal=lerp(.91f,1f,vis)
+        // Reference motion: the narrow edge rail lengthens as the level rises.
+        // At full size retain the existing capsule dimensions and icon alignment.
+        val thinWidth=6.2f+.9f*abs(elastic)
+        val w=dp(lerp(thinWidth,58f,expansion)-1.4f*abs(elastic)*expansion)
+        val baseH=dp(lerp(124f+25f*progress,166f+7f*progress,expansion))
+        val strength=lerp(.48f,1f,expansion)
+        val up=max(elastic,0f)*dp(17f)*strength
+        val down=max(-elastic,0f)*dp(17f)*strength
+        val anchor=dp(198f-10f*progress*(1f-expansion))
+        val bottom=anchor+down
+        val top=anchor-baseH-up
         val squeeze=holdSqueeze.coerceIn(0f,1f)
-        val actualW=w*reveal*(1f-.09f*squeeze)
+        val actualW=w*lerp(.84f,1f,vis)*(1f-.09f*squeeze)
+        // The entire shape travels from just outside its own edge. No cross-screen slide.
+        val restCenter=dp(lerp(6.8f,43f,expansion))
+        val fromEdge=lerp(-actualW*.52f,restCenter,vis)
+        val centerX=if(rightSide)width-fromEdge else fromEdge
         val cy=(top+bottom)*.5f
-        val actualH=(bottom-top)*reveal*(1f-.045f*squeeze)
+        val actualH=(bottom-top)*lerp(.64f,1f,vis)*(1f-.045f*squeeze)
         shape.set(centerX-actualW*.5f,cy-actualH*.5f,centerX+actualW*.5f,cy+actualH*.5f)
         val h = shape.height()
         val radius = actualW*.5f
@@ -270,7 +276,17 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val saved = c.save()
         c.clipPath(clip)
         val fillTop = shape.bottom - h*progress
-        val fillPath=liquid.make(shape,progress,motionStyle)
+        val wavePath=liquid.make(shape,progress,motionStyle)
+        // A rounded white meniscus on the narrow rail, flat/wave fill on the full capsule.
+        val fillPath=if(expansion<.22f){
+            thinFill.reset()
+            if(progress>0f){
+                fillBounds.set(shape.left,fillTop,shape.right,shape.bottom)
+                val cap=min(actualW*.5f,fillBounds.height()*.5f)*(1f-expansion/.22f)
+                thinFill.addRoundRect(fillBounds,cap,cap,Path.Direction.CW)
+            }
+            thinFill
+        }else wavePath
         val glassClip=c.save()
         // Do not run the costly refraction shader under the opaque white fill.
         c.clipOutPath(fillPath)
@@ -299,14 +315,15 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         c.restoreToCount(glassClip)
         p.color=Color.argb((vis*255).toInt(),250,250,248)
         c.drawPath(fillPath,p)
-        liquid.particles(c,shape,progress,motionStyle,vis)
+        if(expansion>.35f)liquid.particles(c,shape,progress,motionStyle,vis*expansion)
         c.restoreToCount(saved)
         p.style=Paint.Style.STROKE; p.strokeWidth=dp(lerp(.48f,.7f,expansion))
         p.color=Color.WHITE; p.shader=rimShader; p.alpha=(vis*255).toInt()
         c.drawRoundRect(shape,radius,radius,p); p.shader=null; p.style=Paint.Style.FILL
         lastShape.set(shape)
         if (expansion>.35f && vis>.01f) {
-            val a=vis*((expansion-.35f)/.65f).coerceIn(0f,1f)
+            val iconReveal=((expansion-.35f)/.65f).coerceIn(0f,1f)
+            val a=vis*iconReveal*iconReveal*(3f-2f*iconReveal)
             val centerX=shape.centerX()
             val centerY=shape.bottom-h*.19f
             val inFill=((centerY-fillTop)/dp(18f)+.5f).coerceIn(0f,1f)

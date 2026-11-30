@@ -78,7 +78,7 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
                 val uids=linkedMapOf<Int,String>()
                 // Prefer playing apps; the OS returns anonymized UIDs to callers without permission.
                 runCatching {
-                    audio.activePlaybackConfigurations.filter{it.isActive && it.audioAttributes.usage in
+                    audio.activePlaybackConfigurations.filter{it.audioAttributes.usage in
                         listOf(android.media.AudioAttributes.USAGE_MEDIA,android.media.AudioAttributes.USAGE_GAME)}
                         .forEach { cfg ->
                             val uid=(uidGetter?.invoke(cfg) as? Int) ?: -1
