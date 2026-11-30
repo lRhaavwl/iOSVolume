@@ -11,11 +11,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
-      - run: sdkmanager 'platforms;android-37'
+      - run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          (yes || true) | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-37'
       - run: gradle --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
