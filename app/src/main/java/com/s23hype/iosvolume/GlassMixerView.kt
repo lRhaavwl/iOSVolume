@@ -19,8 +19,8 @@ internal class GlassMixerView(
 ):View(context) {
     private val d=resources.displayMetrics.density
     private fun dp(v:Float)=v*d
-    private val names=arrayOf("Media","Ringtone","Notifications","Alarm","System")
-    private val streams=intArrayOf(AudioManager.STREAM_MUSIC,AudioManager.STREAM_RING,AudioManager.STREAM_NOTIFICATION,AudioManager.STREAM_ALARM,AudioManager.STREAM_SYSTEM)
+    private val names=arrayOf("Media","Ringtone","Alarm","Notifications","System")
+    private val streams=intArrayOf(AudioManager.STREAM_MUSIC,AudioManager.STREAM_RING,AudioManager.STREAM_ALARM,AudioManager.STREAM_NOTIFICATION,AudioManager.STREAM_SYSTEM)
     private val levels=FloatArray(streams.size)
     private val maxima=IntArray(streams.size)
     private val minima=IntArray(streams.size)
@@ -31,7 +31,16 @@ internal class GlassMixerView(
     private val drawRow=RectF()
     private val drawTrack=RectF()
     private val tile=RectF()
-    private val accent=intArrayOf(0xff66d7ef.toInt(),0xff86b5ff.toInt(),0xffaaa5ff.toInt(),0xffc7a5f5.toInt(),0xff85d3ca.toInt())
+    private val modeRow=RectF()
+    private val modeCells=Array(3){RectF()}
+    private val modeDraw=RectF()
+    private val iconPath=Path()
+    private var ringerMode=AudioManager.RINGER_MODE_NORMAL
+    private val modeValues=intArrayOf(AudioManager.RINGER_MODE_NORMAL,AudioManager.RINGER_MODE_VIBRATE,AudioManager.RINGER_MODE_SILENT)
+    private val modeNames=arrayOf("Sound","Vibrate","Silent")
+    private var modePress=-1
+    private val borderColors=intArrayOf(0x88ffffff.toInt(),0x22777780,0x55444450,0x77ffffff)
+    private val borderStops=floatArrayOf(0f,.24f,.76f,1f)
     private val drawn=FloatArray(streams.size)
     private val lastBounds=Array(streams.size+1){RectF()}
     private var shaderDirty=true
@@ -85,6 +94,8 @@ internal class GlassMixerView(
         if(disposed || (!force && now-lastRead<180L)) return
         lastRead=now
         var dirty=false
+        val mode=runCatching { audio.ringerMode }.getOrDefault(ringerMode)
+        if(mode!=ringerMode){ringerMode=mode;dirty=true}
         for(i in streams.indices) {
             if(i==active) continue
             val n=runCatching { audio.getStreamVolume(streams[i]) }.getOrDefault((levels[i]*maxima[i]).roundToInt()).toFloat()/maxima[i]
@@ -118,15 +129,30 @@ internal class GlassMixerView(
         removeCallbacks(levelStep); levelAnimating=false; backdrop=null
     }
     private fun layout() {
-        val pad=dp(9f)
+        val pad=dp(7f)
         box.set(pad,pad,width-pad,height-pad)
-        val top=box.top+dp(43f)
-        val gap=dp(7f)
-        val rh=((box.bottom-dp(12f)-top-gap*(rows.size-1))/rows.size).coerceAtLeast(dp(28f))
-        for(i in rows.indices) {
-            val y=top+i*(rh+gap)
-            rows[i].set(box.left+dp(12f),y,box.right-dp(12f),y+rh)
-            tracks[i].set(rows[i].left+dp(47f),y+rh*.60f,rows[i].right-dp(14f),y+rh*.80f)
+        val inner=dp(12f)
+        val gap=dp(9f)
+        val left=box.left+inner
+        val right=box.right-inner
+        val top=box.top+inner
+        val bottom=box.bottom-inner
+        val modeH=dp(45f)
+        val systemH=dp(48f)
+        val sliderBottom=bottom-modeH-systemH-gap*2
+        val w=(right-left-gap*3)/4f
+        for(i in 0..3) {
+            val x=left+i*(w+gap)
+            rows[i].set(x,top,x+w,sliderBottom)
+            tracks[i].set(rows[i])
+        }
+        rows[4].set(left,sliderBottom+gap,right,sliderBottom+gap+systemH)
+        tracks[4].set(left+dp(41f),rows[4].top+dp(25f),right-dp(12f),rows[4].bottom-dp(9f))
+        modeRow.set(left,rows[4].bottom+gap,right,bottom)
+        val cellW=(modeRow.width()-dp(6f)*2)/3
+        for(i in 0..2) {
+            val x=modeRow.left+i*(cellW+dp(6f))
+            modeCells[i].set(x,modeRow.top,x+cellW,modeRow.bottom)
         }
     }
     private fun glass(c:Canvas,r:RectF,rad:Float,index:Int,tint:Int,opacity:Int) {
@@ -142,21 +168,18 @@ internal class GlassMixerView(
                 }
                 p.color=Color.WHITE; p.shader=shaders[index]; p.alpha=opacity
                 c.drawRoundRect(r,rad,rad,p); p.shader=null
-            } catch(e:Throwable) {
-                failed=true; p.shader=null; android.util.Log.e("iOSVolume","Mixer shader fallback",e)
-            }
+            } catch(e:Throwable) { failed=true; p.shader=null; android.util.Log.e("iOSVolume","Mixer glass fallback",e) }
         }
         if(shader==null || failed || !c.isHardwareAccelerated) {
-            p.shader=null; p.color=Color.argb(opacity,22,27,41)
+            p.shader=null; p.color=Color.argb((opacity*.88f).toInt(),32,33,39)
             c.drawRoundRect(r,rad,rad,p)
         }
-        // A dark optical tint makes text legible even over busy wallpaper. No repeated
-        // high-contrast background text on top of slider labels.
-        p.color=Color.argb((opacity*(if(index==0).54f else .46f)).toInt(),15,20,33)
+        // Neutral smoke layer: keeps real refraction visible without duplicated text.
+        p.color=Color.argb((opacity*(if(index==0) .56f else .34f)).toInt(),15,16,21)
         c.drawRoundRect(r,rad,rad,p)
-        p.style=Paint.Style.STROKE; p.strokeWidth=dp(if(index==0) .9f else .65f)
-        p.color=Color.argb((opacity*(if(index==0).52f else .24f)).toInt(),155,185,225)
-        c.drawRoundRect(r,rad,rad,p); p.style=Paint.Style.FILL
+        p.style=Paint.Style.STROKE; p.strokeWidth=dp(if(index==0) .8f else .55f)
+        p.color=Color.WHITE; p.shader=LinearGradient(r.left,r.top,r.right,r.bottom,borderColors,borderStops,Shader.TileMode.CLAMP); p.alpha=opacity
+        c.drawRoundRect(r,rad,rad,p); p.shader=null; p.style=Paint.Style.FILL
     }
     override fun onDraw(c:Canvas) {
         super.onDraw(c)
@@ -164,88 +187,120 @@ internal class GlassMixerView(
         layout()
         val a=progress.coerceIn(0f,1f)
         if(a<.005f)return
-        val shader=backdrop
-        if(shader!=null) {
+        if(backdrop!=null) {
             getLocationOnScreen(loc)
             matrix.setScale(1f/sx,1f/sy)
             matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
-            shader.setLocalMatrix(matrix)
+            backdrop?.setLocalMatrix(matrix)
         }
-        // Physical translation, rather than scaling the screenshot with the panel.
-        // This makes the refracted background stay in its original screen coordinates.
         animationOffset=(if(right) 1f else -1f)*(1f-progress.coerceIn(0f,1.035f))*width*.96f
         drawBox.set(box); drawBox.offset(animationOffset,0f)
-        glass(c,drawBox,dp(25f),0,Color.argb(218,20,25,43),(a*255).toInt())
-        val edge=if(right) drawBox.right-dp(4f) else drawBox.left+dp(4f)
-        p.color=Color.argb((a*180).toInt(),95,202,238); p.strokeWidth=dp(2f); p.strokeCap=Paint.Cap.ROUND
-        c.drawLine(edge,drawBox.top+dp(32f),edge,drawBox.bottom-dp(32f),p)
-        text.color=Color.argb((a*255).toInt(),248,250,255)
-        text.textSize=dp(19f); text.textAlign=Paint.Align.LEFT
-        c.drawText("Sound",drawBox.left+dp(19f),drawBox.top+dp(29f),text)
-        p.color=Color.argb((a*220).toInt(),245,245,248); p.strokeWidth=dp(1.8f)
-        val cx=drawBox.right-dp(26f); val cy=drawBox.top+dp(22f)
-        c.drawLine(cx-dp(5f),cy-dp(5f),cx+dp(5f),cy+dp(5f),p)
-        c.drawLine(cx-dp(5f),cy+dp(5f),cx+dp(5f),cy-dp(5f),p)
+        glass(c,drawBox,dp(29f),0,Color.argb(175,25,26,33),(a*255).toInt())
+        val outer=c.save()
+        path.reset();path.addRoundRect(drawBox,dp(29f),dp(29f),Path.Direction.CW)
+        c.clipPath(path)
         for(i in rows.indices) {
-            val appear=((a-i*.045f)/(.82f-i*.04f)).coerceIn(0f,1f)
+            val order=if(right && i<4) 3-i else i
+            val appear=((a-order*.045f)/(.82f-order*.04f)).coerceIn(0f,1f)
             if(appear<.01f)continue
-            val offset=animationOffset+(if(right) 1f else -1f)*dp(22f)*(1f-appear)
-            drawRow.set(rows[i]); drawRow.offset(offset,0f)
-            drawTrack.set(tracks[i]); drawTrack.offset(offset,0f)
-            val r=drawRow; val tr=drawTrack
-            val color=accent[i]
-            glass(c,r,dp(17f),i+1,Color.argb(202,33,41,61),(appear*255).toInt())
-            val ts=dp(30f)
-            tile.set(r.left+dp(8f),r.centerY()-ts/2,r.left+dp(8f)+ts,r.centerY()+ts/2)
-            p.color=Color.argb((appear*38).toInt(),Color.red(color),Color.green(color),Color.blue(color))
-            c.drawRoundRect(tile,dp(10f),dp(10f),p)
-            p.style=Paint.Style.STROKE; p.strokeWidth=dp(.7f)
-            p.color=Color.argb((appear*112).toInt(),Color.red(color),Color.green(color),Color.blue(color))
-            c.drawRoundRect(tile,dp(10f),dp(10f),p); p.style=Paint.Style.FILL
-            text.color=Color.argb((appear*250).toInt(),249,250,255)
-            text.textSize=dp(12.5f)
-            c.drawText(names[i],tr.left,r.top+r.height()*.42f,text)
-            p.color=Color.argb((appear*185).toInt(),10,15,26)
-            c.drawRoundRect(tr,tr.height()/2,tr.height()/2,p)
+            val offset=animationOffset+(if(right) 1f else -1f)*dp(14f)*(1f-appear)
+            drawRow.set(rows[i]);drawRow.offset(offset,0f)
+            drawTrack.set(tracks[i]);drawTrack.offset(offset,0f)
+            val r=drawRow;val tr=drawTrack
             val f=drawn[i].coerceIn(0f,1f)
-            path.reset(); path.addRoundRect(tr,tr.height()/2,tr.height()/2,Path.Direction.CW)
-            val clip=c.save(); c.clipPath(path)
-            p.color=Color.argb((appear*250).toInt(),Color.red(color),Color.green(color),Color.blue(color))
-            c.drawRect(tr.left,tr.top,tr.left+tr.width()*f,tr.bottom,p)
-            c.restoreToCount(clip)
-            if(f>.005f) {
-                val knob=tr.left+tr.width()*f
-                p.color=Color.argb((appear*245).toInt(),245,249,255)
-                c.drawCircle(knob.coerceIn(tr.left+dp(2f),tr.right-dp(2f)),tr.centerY(),tr.height()*.58f,p)
+            val alpha=(appear*255).toInt()
+            if(i<4) {
+                val rad=r.width()*.39f
+                // Same capsule treatment as the original volume panel: clear lens,
+                // straight fill boundary, rounded ends and a bottom anchored symbol.
+                val fillTop=r.bottom-r.height()*f
+                val clipped=c.save()
+                path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
+                val empty=c.save();c.clipRect(r.left,r.top,r.right,fillTop)
+                glass(c,r,rad,i+1,Color.argb(75,30,31,37),alpha)
+                c.restoreToCount(empty)
+                p.color=Color.argb(alpha,250,250,248)
+                c.drawRect(r.left,fillTop,r.right,r.bottom,p)
+                c.restoreToCount(clipped)
+                p.style=Paint.Style.STROKE;p.strokeWidth=dp(.6f);p.color=Color.argb((appear*75).toInt(),225,225,230)
+                c.drawRoundRect(r,rad,rad,p);p.style=Paint.Style.FILL
+                val iy=r.bottom-dp(21f)
+                // Draw the symbol in both clipped regions for correct contrast at any volume.
+                val save=c.save();path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
+                val top=c.save();c.clipRect(r.left,r.top,r.right,fillTop)
+                drawIcon(c,i,r.centerX(),iy,Color.argb(alpha,242,242,245))
+                c.restoreToCount(top)
+                val low=c.save();c.clipRect(r.left,fillTop,r.right,r.bottom)
+                drawIcon(c,i,r.centerX(),iy,Color.argb(alpha,72,72,77))
+                c.restoreToCount(low);c.restoreToCount(save)
+            } else {
+                glass(c,r,dp(17f),i+1,Color.argb(100,33,34,40),alpha)
+                drawIcon(c,4,r.left+dp(21f),r.centerY(),Color.argb(alpha,240,240,243))
+                text.textAlign=Paint.Align.LEFT;text.textSize=dp(12f);text.color=Color.argb(alpha,245,245,247)
+                c.drawText("System",tr.left,r.top+dp(18f),text)
+                p.color=Color.argb((appear*140).toInt(),10,10,14);c.drawRoundRect(tr,tr.height()/2,tr.height()/2,p)
+                val clipped=c.save();path.reset();path.addRoundRect(tr,tr.height()/2,tr.height()/2,Path.Direction.CW);c.clipPath(path)
+                p.color=Color.argb(alpha,250,250,248);c.drawRect(tr.left,tr.top,tr.left+tr.width()*f,tr.bottom,p)
+                c.restoreToCount(clipped)
             }
-            drawIcon(c,i,tile.centerX(),tile.centerY(),appear)
         }
+        for(i in modeCells.indices) {
+            modeDraw.set(modeCells[i]);modeDraw.offset(animationOffset,0f)
+            val selected=ringerMode==modeValues[i]
+            p.color=if(selected) Color.argb((a*230).toInt(),238,239,244) else Color.argb((a*100).toInt(),10,12,18)
+            c.drawRoundRect(modeDraw,dp(14f),dp(14f),p)
+            val ink=if(selected) Color.argb((a*255).toInt(),38,39,44) else Color.argb((a*235).toInt(),246,246,250)
+            drawIcon(c,5+i,modeDraw.centerX(),modeDraw.top+dp(12f),ink,.65f)
+            text.textAlign=Paint.Align.CENTER;text.textSize=dp(10f);text.color=ink
+            c.drawText(modeNames[i],modeDraw.centerX(),modeDraw.bottom-dp(7f),text)
+        }
+        c.restoreToCount(outer)
         shaderDirty=false
     }
-    private fun drawIcon(c:Canvas,i:Int,x:Float,y:Float,a:Float) {
-        val color=if(cyan) Color.argb((a*255).toInt(),0,190,215) else Color.argb((a*235).toInt(),245,245,250)
-        if(i==0){ glyph.draw(c,x,y,dp(.64f),levels[i],color); return }
-        val saved=c.save(); c.translate(x,y); c.scale(d,d)
-        p.color=color; p.style=Paint.Style.STROKE; p.strokeWidth=1.65f; p.strokeCap=Paint.Cap.ROUND; p.strokeJoin=Paint.Join.ROUND
-        if(i==4) {
-            c.drawCircle(0f,0f,6.5f,p); c.drawCircle(0f,0f,2.5f,p)
-            for(k in 0..5) { val ang=k*Math.PI/3; c.drawLine((cos(ang)*6.5).toFloat(),(sin(ang)*6.5).toFloat(),(cos(ang)*9).toFloat(),(sin(ang)*9).toFloat(),p) }
-        } else if(i==3) {
-            c.drawCircle(0f,0f,6.5f,p); c.drawLine(0f,0f,0f,-4f,p); c.drawLine(0f,0f,3f,1.5f,p)
-            c.drawLine(-7f,-7f,-4f,-9f,p); c.drawLine(4f,-9f,7f,-7f,p)
-        } else {
-            path.reset(); path.moveTo(-6f,4f); path.quadTo(-4f,1f,-4f,-3f); path.quadTo(-4f,-7f,0f,-7f)
-            path.quadTo(4f,-7f,4f,-3f); path.quadTo(4f,1f,6f,4f); path.close(); c.drawPath(path,p)
-            c.drawLine(-1.6f,7f,1.6f,7f,p)
-            if(i==1){ c.drawArc(-10f,-9f,0f,1f,145f,75f,false,p); c.drawArc(0f,-9f,10f,1f,-40f,75f,false,p) }
+    private fun drawIcon(c:Canvas,i:Int,x:Float,y:Float,color:Int,scale:Float=1f) {
+        if(i==0){glyph.draw(c,x,y,dp(.72f)*scale,drawn[0],color);return}
+        val save=c.save();c.translate(x,y);c.scale(d*scale,d*scale)
+        p.color=color;p.style=Paint.Style.FILL;p.strokeCap=Paint.Cap.ROUND;p.strokeJoin=Paint.Join.ROUND
+        iconPath.reset()
+        when(i) {
+            1,5,7 -> {
+                if(i==7){val cut=c.save();c.clipOutRect(-9f,-2f,9f,1f);drawBell(c);c.restoreToCount(cut);p.style=Paint.Style.STROKE;p.strokeWidth=2.3f;c.drawLine(-8f,-9f,8f,9f,p)}
+                else drawBell(c)
+            }
+            2 -> {
+                p.style=Paint.Style.STROKE;p.strokeWidth=1.9f
+                c.drawCircle(0f,0f,7f,p);c.drawLine(0f,-4.1f,0f,0f,p);c.drawLine(0f,0f,3.7f,2f,p)
+                c.drawLine(-7f,-6.5f,-4f,-9f,p);c.drawLine(4f,-9f,7f,-6.5f,p)
+                c.drawLine(-4.6f,6f,-6f,8.4f,p);c.drawLine(4.6f,6f,6f,8.4f,p)
+            }
+            3 -> {
+                iconPath.addRoundRect(RectF(-9f,-7f,9f,5.5f),4f,4f,Path.Direction.CW)
+                iconPath.moveTo(-4f,4f);iconPath.lineTo(-6.5f,9f);iconPath.lineTo(1f,5f);iconPath.close();c.drawPath(iconPath,p)
+            }
+            4 -> {
+                p.style=Paint.Style.STROKE;p.strokeWidth=2f
+                for(k in 0..2){val yy=-6f+k*6f;c.drawLine(-8f,yy,8f,yy,p);p.style=Paint.Style.FILL;c.drawCircle(if(k==1)3f else -2f,yy,2.8f,p);p.style=Paint.Style.STROKE}
+            }
+            6 -> {
+                p.style=Paint.Style.STROKE;p.strokeWidth=1.8f;c.drawRoundRect(-4.5f,-8.5f,4.5f,8.5f,2f,2f,p)
+                c.drawLine(-8f,-4f,-8f,4f,p);c.drawLine(8f,-4f,8f,4f,p)
+            }
         }
-        p.style=Paint.Style.FILL; c.restoreToCount(saved)
+        p.style=Paint.Style.FILL;c.restoreToCount(save)
     }
-    private fun adjust(x:Float) {
+    private fun drawBell(c:Canvas) {
+        p.style=Paint.Style.FILL;iconPath.reset()
+        iconPath.moveTo(-7.7f,4.8f);iconPath.quadTo(-5.6f,2.6f,-5.6f,-2f)
+        iconPath.cubicTo(-5.6f,-8f,5.6f,-8f,5.6f,-2f)
+        iconPath.quadTo(5.6f,2.6f,7.7f,4.8f);iconPath.quadTo(8.2f,6f,6.4f,6f)
+        iconPath.lineTo(-6.4f,6f);iconPath.quadTo(-8.2f,6f,-7.7f,4.8f);iconPath.close()
+        c.drawPath(iconPath,p);c.drawCircle(0f,-7.1f,1.6f,p);c.drawOval(-2.2f,7f,2.2f,9.1f,p)
+    }
+    private fun adjust(x:Float,y:Float) {
         if(active !in streams.indices)return
         val i=active; val tr=tracks[i]
         if(tr.width()<=0f)return
-        val fraction=((x-tr.left)/tr.width()).coerceIn(0f,1f)
+        val fraction=(if(i<4) (tr.bottom-y)/tr.height().coerceAtLeast(1f) else (x-tr.left)/tr.width()).coerceIn(0f,1f)
         val value=(fraction*maxima[i]).roundToInt().coerceIn(minima[i],maxima[i])
         if(lastWritten==value) return
         lastWritten=value
@@ -258,16 +313,22 @@ internal class GlassMixerView(
     fun handle(e:MotionEvent) {
         activity()
         if(progress<.94f) return
+        val x=e.x-animationOffset
         when(e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if(!box.contains(e.x,e.y) || (e.x>box.right-dp(48f) && e.y<box.top+dp(44f))) { close(); return }
+                if(!box.contains(x,e.y)){close();return}
                 lastWritten=-1
-                active=rows.indexOfFirst { it.contains(e.x,e.y) }
-                if(active>=0 && e.x>=tracks[active].left-dp(8f)) adjust(e.x)
-                else active=-1
+                modePress=modeCells.indexOfFirst{it.contains(x,e.y)}
+                active=rows.indexOfFirst{it.contains(x,e.y)}
+                if(active>=0)adjust(x,e.y)
             }
-            MotionEvent.ACTION_MOVE -> if(active>=0)adjust(e.x)
-            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> { active=-1; lastWritten=-1; refreshLevels(true) }
+            MotionEvent.ACTION_MOVE -> if(active>=0)adjust(x,e.y)
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {
+                if(e.actionMasked==MotionEvent.ACTION_UP && modePress in modeValues.indices && modeCells[modePress].contains(x,e.y)) {
+                    try { audio.ringerMode=modeValues[modePress] } catch(e:Throwable){ android.util.Log.w("iOSVolume","Sound mode rejected",e) }
+                }
+                active=-1;modePress=-1;lastWritten=-1;refreshLevels(true)
+            }
         }
     }
 }

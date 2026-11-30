@@ -201,7 +201,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val shader = backgroundShader
         val geometryChanged = shape != lastShape
         if (geometryChanged || rimShader == null) {
-            rimShader = LinearGradient(shape.left,shape.top,shape.right,shape.bottom,intArrayOf(0xb5dcefff.toInt(),0x70477b9c,0x80545c91.toInt(),0x9bb6a6e8.toInt()),floatArrayOf(0f,.19f,.80f,1f),Shader.TileMode.CLAMP)
+            rimShader = LinearGradient(shape.left,shape.top,shape.right,shape.bottom,intArrayOf(0x99ffffff.toInt(),0x73000000,0x80000000.toInt(),0x99ffffff.toInt()),floatArrayOf(0f,.19f,.80f,1f),Shader.TileMode.CLAMP)
         }
         val saved = c.save()
         c.clipPath(clip)
@@ -222,17 +222,17 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             }
             if (geometryChanged || backdropDirty) {
                 radii.fill(radius)
-                LiquidGlassShader.update(glass,shape.left,shape.top,w,h,radii,Color.argb(82,26,32,48),glassStyle,d)
+                LiquidGlassShader.update(glass,shape.left,shape.top,w,h,radii,Color.argb(48,40,40,42),glassStyle,d)
                 backdropDirty=false
             }
             p.color=Color.WHITE; p.shader=glass; p.alpha=(vis*255).toInt()
         } else {
             // Temporary translucent first frame only, while the real backdrop is acquired.
-            p.shader=null; p.color=Color.argb((vis*125).toInt(),29,35,51)
+            p.shader=null; p.color=Color.argb((vis*110).toInt(),48,48,51)
         }
         c.drawRoundRect(shape,radius,radius,p); p.shader=null
         c.restoreToCount(glassClip)
-        p.color=Color.argb((vis*255).toInt(),243,248,255)
+        p.color=Color.argb((vis*255).toInt(),250,250,248)
         c.drawRect(shape.left,fillTop,shape.right,shape.bottom,p)
         c.restoreToCount(saved)
         p.style=Paint.Style.STROKE; p.strokeWidth=dp(lerp(.48f,.7f,expansion))

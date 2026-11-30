@@ -482,8 +482,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val top = bounds.top + (minY+(maxY-minY)*settings.height).toInt()
         val left = if (settings.right) bounds.right-px(100f) else bounds.left
         if(mixer==null) return Rect(left, top, left+px(100f), top+px(230f))
-        val mw=px(300f).coerceAtMost(bounds.width())
-        val mh=px(346f).coerceAtMost(bounds.height())
+        val mw=(bounds.width()*.78f).toInt().coerceAtLeast(px(245f)).coerceAtMost(bounds.width())
+        val mh=(bounds.height()*.38f).toInt().coerceIn(px(280f).coerceAtMost(bounds.height()),px(350f).coerceAtMost(bounds.height()))
         val mx=if(settings.right) bounds.right-mw else bounds.left
         val my=(top-px(24f)).coerceIn(bounds.top,(bounds.bottom-mh).coerceAtLeast(bounds.top))
         return Rect(mx,my,mx+mw,my+mh)
