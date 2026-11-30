@@ -16,7 +16,7 @@ import kotlin.math.*
 internal class GlassMixerView(
     context:Context, private val audio:AudioManager, private val right:Boolean,
     private val cyan:Boolean, private val activity:()->Unit, private val close:()->Unit, private var motionStyle:Int=1
-):View(context) {
+):android.widget.FrameLayout(context) {
     private val d=resources.displayMetrics.density
     private fun dp(v:Float)=v*d
     private val names=arrayOf("Media","Ringtone","Alarm","Notifications","System")
@@ -87,6 +87,16 @@ internal class GlassMixerView(
     private val borderStops=floatArrayOf(0f,.24f,.76f,1f)
     private val drawn=FloatArray(streams.size)
     private val liquid=Array(4){LiquidFill()}
+    private val stretch=FloatArray(5)
+    private val stretchVelocity=FloatArray(5)
+    private val stretchTarget=FloatArray(5)
+    private val stretchUntil=LongArray(5)
+    private var lastTouchFraction=Float.NaN
+    private fun stretchPulse(i:Int, amount:Float) {
+        stretchTarget[i]=amount.coerceIn(-1f,1f)
+        stretchUntil[i]=android.os.SystemClock.uptimeMillis()+115L
+        animateLevels()
+    }
     private var levelFrame=0L
     fun setMotion(style:Int){motionStyle=style;invalidate()}
     private val lastBounds=Array(streams.size+1){RectF()}
@@ -101,7 +111,17 @@ internal class GlassMixerView(
             val now=System.nanoTime()
             val dt=if(levelFrame==0L)1f/120f else ((now-levelFrame)/1e9f).coerceIn(.004f,.06f)
             levelFrame=now
+            val clock=android.os.SystemClock.uptimeMillis()
+            val steps=ceil(dt*120f).toInt().coerceIn(1,8)
+            val step=dt/steps
             for(i in levels.indices) {
+                if(clock>=stretchUntil[i])stretchTarget[i]=0f
+                repeat(steps) {
+                    stretchVelocity[i]+=((stretchTarget[i]-stretch[i])*560f-stretchVelocity[i]*31f)*step
+                    stretch[i]+=stretchVelocity[i]*step
+                }
+                if(abs(stretch[i]-stretchTarget[i])>.002f || abs(stretchVelocity[i])>.02f || stretchTarget[i]!=0f) moving=true
+                else {stretch[i]=0f;stretchVelocity[i]=0f}
                 val delta=levels[i]-drawn[i]
                 if(abs(delta)>.001f){drawn[i]+=delta*(1f-exp(-dt*18f));moving=true}else drawn[i]=levels[i]
                 if(i<4 && liquid[i].advance(drawn[i],dt))moving=true
@@ -142,7 +162,16 @@ internal class GlassMixerView(
     private var failed=false
     private val glyph=SpeakerGlyph()
     private var lastRead=0L
+    // Separate hardware layer: the expensive optical shader is cached until a new
+    // capture or panel transition. Slider and mode animation never invalidates it.
+    private val glassSurface=object:View(context) {
+        override fun onDraw(canvas:Canvas) { drawBackdrop(canvas) }
+    }
     init {
+        clipChildren=false;clipToPadding=false
+        glassSurface.setLayerType(View.LAYER_TYPE_HARDWARE,null)
+        glassSurface.importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
+        addView(glassSurface,android.widget.FrameLayout.LayoutParams(-1,-1))
         isClickable=true; contentDescription="Sound mixer: media, ringtone, notifications, alarm, system"
         runCatching { View::class.java.getMethod("setRequestedFrameRate",Float::class.javaPrimitiveType).invoke(this,120f) }
         for(i in streams.indices) {
@@ -153,7 +182,7 @@ internal class GlassMixerView(
     }
     fun refreshLevels(force:Boolean=false) {
         val now=android.os.SystemClock.uptimeMillis()
-        if(disposed || (!force && now-lastRead<180L)) return
+        if(disposed || (!force && now-lastRead<64L)) return
         lastRead=now
         var dirty=false
         val mode=runCatching { audio.ringerMode }.getOrDefault(ringerMode)
@@ -167,7 +196,10 @@ internal class GlassMixerView(
         for(i in streams.indices) {
             if(i==active) continue
             val n=runCatching { audio.getStreamVolume(streams[i]) }.getOrDefault((levels[i]*maxima[i]).roundToInt()).toFloat()/maxima[i]
-            if(abs(n-levels[i])>.001f) { levels[i]=n.coerceIn(0f,1f); dirty=true }
+            if(abs(n-levels[i])>.001f) {
+                if(!firstLevels)stretchPulse(i,((n-levels[i])*7f).coerceIn(-1f,1f))
+                levels[i]=n.coerceIn(0f,1f); dirty=true
+            }
         }
         if(firstLevels){levels.copyInto(drawn);for(i in 0..3)liquid[i].reset(drawn[i]);firstLevels=false}
         if(dirty) animateLevels()
@@ -176,7 +208,7 @@ internal class GlassMixerView(
         if(disposed) return
         backdrop=BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }
         crop=Rect(rect); sx=x; sy=y; shaderDirty=true
-        postInvalidateOnAnimation()
+        glassSurface.postInvalidateOnAnimation()
     }
     fun open() { animateTo(1f,480L,true,null) }
     fun closeAnimated(done:()->Unit) { active=-1; animateTo(0f,300L,false,done) }
@@ -185,7 +217,7 @@ internal class GlassMixerView(
         animator=ValueAnimator.ofFloat(progress,to).apply {
             duration=ms
             interpolator=if(opening) OvershootInterpolator(.82f) else android.view.animation.PathInterpolator(.25f,.0f,.65f,1f)
-            addUpdateListener { progress=it.animatedValue as Float; postInvalidateOnAnimation() }
+            addUpdateListener { progress=it.animatedValue as Float; glassSurface.postInvalidateOnAnimation(); postInvalidateOnAnimation() }
             if(done!=null) addListener(object:android.animation.AnimatorListenerAdapter(){
                 override fun onAnimationEnd(animation:android.animation.Animator) { if(!disposed) done() }
             })
@@ -195,8 +227,9 @@ internal class GlassMixerView(
     fun dispose() {
         disposed=true; animator?.removeAllListeners(); animator?.cancel(); animator=null
         removeCallbacks(levelStep); removeCallbacks(modeStep); levelAnimating=false; modeAnimating=false; backdrop=null
+        glassSurface.setLayerType(View.LAYER_TYPE_NONE,null)
     }
-    private fun layout() {
+    private fun calculateLayout() {
         val pad=dp(7f)
         box.set(pad,pad,width-pad,height-pad)
         val inner=dp(12f)
@@ -276,34 +309,43 @@ internal class GlassMixerView(
             c.drawRoundRect(r,rad,rad,p);p.style=Paint.Style.FILL
         }
     }
-    override fun onDraw(c:Canvas) {
-        super.onDraw(c)
-        if(disposed || width<dp(120f) || height<dp(200f)) return
-        layout()
-        val a=progress.coerceIn(0f,1f)
-        if(a<.005f)return
-        if(backdrop!=null) {
-            getLocationOnScreen(loc)
-            matrix.setScale(1f/sx,1f/sy)
-            matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
-            backdrop?.setLocalMatrix(matrix)
-        }
+    private fun prepareGeometry() {
+        calculateLayout()
         val motion=progress.coerceIn(0f,1.055f)
         animationOffset=(if(right) 1f else -1f)*(1f-motion)*dp(24f)
         transformScale=(.56f+.44f*motion).coerceIn(.56f,1.025f)
         transformPivotX=if(right) box.right else box.left
         transformPivotY=box.centerY()
-        val transform=c.save()
+        drawBox.set(box);drawBox.offset(animationOffset,0f)
+    }
+    private fun drawBackdrop(c:Canvas) {
+        if(disposed || width<dp(120f) || height<dp(200f))return
+        prepareGeometry()
+        val a=progress.coerceIn(0f,1f)
+        if(a<.005f)return
+        val saved=c.save()
         c.scale(transformScale,transformScale,transformPivotX,transformPivotY)
         if(backdrop!=null) {
-            matrix.reset()
+            getLocationOnScreen(loc)
             matrix.setScale(1f/sx,1f/sy)
             matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
             matrix.postScale(1f/transformScale,1f/transformScale,transformPivotX,transformPivotY)
             backdrop?.setLocalMatrix(matrix)
+            // The shader child is rebound when a new capture or transform arrives.
+            shaderDirty=true
         }
-        drawBox.set(box); drawBox.offset(animationOffset,0f)
         glass(c,drawBox,dp(29f),0,Color.argb(175,25,26,33),(a*255).toInt())
+        shaderDirty=false
+        c.restoreToCount(saved)
+    }
+    override fun dispatchDraw(c:Canvas) {
+        super.dispatchDraw(c)
+        if(disposed || width<dp(120f) || height<dp(200f)) return
+        prepareGeometry()
+        val a=progress.coerceIn(0f,1f)
+        if(a<.005f)return
+        val transform=c.save()
+        c.scale(transformScale,transformScale,transformPivotX,transformPivotY)
         val outer=c.save()
         path.reset();path.addRoundRect(drawBox,dp(29f),dp(29f),Path.Direction.CW)
         c.clipPath(path)
@@ -316,6 +358,16 @@ internal class GlassMixerView(
             drawRow.set(rows[i]);drawRow.offset(offset,rise)
             drawTrack.set(tracks[i]);drawTrack.offset(offset,rise)
             val r=drawRow;val tr=drawTrack
+            val elastic=stretch[i].coerceIn(-1.1f,1.1f)
+            if(i<4) {
+                // Anchor opposite cap, preserve real pill geometry and icon alignment.
+                r.top-=dp(9f)*max(elastic,0f)
+                r.bottom+=dp(8f)*max(-elastic,0f)
+                r.inset(dp(1.4f)*abs(elastic),0f)
+            } else {
+                tr.left-=dp(3f)*max(-elastic,0f)
+                tr.right+=dp(3f)*max(elastic,0f)
+            }
             val f=drawn[i].coerceIn(0f,1f)
             val alpha=(appear*255).toInt()
             if(i<4) {
@@ -326,9 +378,11 @@ internal class GlassMixerView(
                 val fillPath=liquid[i].make(r,f,motionStyle)
                 val clipped=c.save()
                 path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
-                val empty=c.save();c.clipOutPath(fillPath)
-                glass(c,r,rad,i+1,Color.argb(75,30,31,37),alpha)
-                c.restoreToCount(empty)
+                if(f<.999f){
+                    val empty=c.save();c.clipOutPath(fillPath)
+                    glass(c,r,rad,i+1,Color.argb(75,30,31,37),alpha)
+                    c.restoreToCount(empty)
+                }
                 p.color=Color.argb(alpha,250,250,248)
                 c.drawPath(fillPath,p)
                 liquid[i].particles(c,r,f,motionStyle,appear)
@@ -338,12 +392,11 @@ internal class GlassMixerView(
                 val iy=r.bottom-r.width()*.49f
                 // Draw the symbol in both clipped regions for correct contrast at any volume.
                 val save=c.save();path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
-                val top=c.save();c.clipOutPath(fillPath)
-                drawIcon(c,i,r.centerX(),iy,Color.argb(alpha,242,242,245))
-                c.restoreToCount(top)
-                val low=c.save();c.clipPath(fillPath)
-                drawIcon(c,i,r.centerX(),iy,Color.argb(alpha,72,72,77))
-                c.restoreToCount(low);c.restoreToCount(save)
+                if(f<.999f){val top=c.save();c.clipOutPath(fillPath)
+                    drawIcon(c,i,r.centerX(),iy,Color.argb(alpha,242,242,245));c.restoreToCount(top)}
+                if(f>.001f){val low=c.save();c.clipPath(fillPath)
+                    drawIcon(c,i,r.centerX(),iy,Color.argb(alpha,72,72,77));c.restoreToCount(low)}
+                c.restoreToCount(save)
             } else {
                 // No separate card around System; the icon, label and track sit on the parent glass.
                 drawIcon(c,4,r.left+dp(17f),r.centerY(),Color.argb(alpha,240,240,243),.95f)
@@ -379,7 +432,6 @@ internal class GlassMixerView(
         }
         c.restoreToCount(outer)
         c.restoreToCount(transform)
-        shaderDirty=false
     }
     private fun drawIcon(c:Canvas,i:Int,x:Float,y:Float,color:Int,scale:Float=1f) {
         if(i==0){glyph.draw(c,x,y,dp(.72f)*scale,drawn[0],color);return}
@@ -424,7 +476,12 @@ internal class GlassMixerView(
         if(active !in streams.indices)return
         val i=active; val tr=tracks[i]
         if(tr.width()<=0f)return
-        val fraction=(if(i<4) (tr.bottom-y)/tr.height().coerceAtLeast(1f) else (x-tr.left)/tr.width()).coerceIn(0f,1f)
+        val raw=if(i<4) (tr.bottom-y)/tr.height().coerceAtLeast(1f) else (x-tr.left)/tr.width()
+        val fraction=raw.coerceIn(0f,1f)
+        val delta=if(lastTouchFraction.isNaN())fraction-levels[i] else fraction-lastTouchFraction
+        lastTouchFraction=fraction
+        val elastic=when {raw>1f -> ((raw-1f)*4f).coerceAtMost(1f);raw<0f -> (raw*4f).coerceAtLeast(-1f);else -> (delta*8f).coerceIn(-.85f,.85f)}
+        if(abs(elastic)>.025f)stretchPulse(i,elastic)
         val value=(fraction*maxima[i]).roundToInt().coerceIn(minima[i],maxima[i])
         if(lastWritten==value) return
         lastWritten=value
@@ -442,7 +499,7 @@ internal class GlassMixerView(
         when(e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if(!box.contains(x,y)){close();return}
-                lastWritten=-1
+                lastWritten=-1;lastTouchFraction=Float.NaN
                 modePress=modeCells.indexOfFirst{it.contains(x,y)}
                 modeDownX=x;modeDownY=y;modeDragging=false
                 active=if(modePress>=0) -1 else rows.indexOfFirst{it.contains(x,y)}
@@ -459,7 +516,8 @@ internal class GlassMixerView(
                 val selected=if(modePress>=0 && e.actionMasked==MotionEvent.ACTION_UP &&
                     y>=modeRow.top-dp(16f) && y<=modeRow.bottom+dp(16f))
                     ((x-modeRow.left)/modeCells[0].width()).toInt().coerceIn(0,2) else -1
-                active=-1;modePress=-1;modeDragging=false;lastWritten=-1
+                if(active>=0){stretchTarget[active]=0f;stretchUntil[active]=0L;animateLevels()}
+                active=-1;modePress=-1;modeDragging=false;lastWritten=-1;lastTouchFraction=Float.NaN
                 if(selected>=0) selectMode(selected)
                 else {refreshLevels(true);moveSelection(modeValues.indexOf(ringerMode).coerceAtLeast(0))}
             }

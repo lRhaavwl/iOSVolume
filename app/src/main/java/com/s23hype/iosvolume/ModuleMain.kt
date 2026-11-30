@@ -192,6 +192,14 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private val audio = dialog.context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     private val density = dialog.context.resources.displayMetrics.density
+    private val requestedRefresh by lazy {
+        runCatching {
+            val display=window?.decorView?.display ?: return@runCatching 0f
+            val mode=display.mode
+            display.supportedModes.filter { it.physicalWidth==mode.physicalWidth && it.physicalHeight==mode.physicalHeight && it.refreshRate in 110f..121f }
+                .maxOfOrNull { it.refreshRate } ?: 0f
+        }.getOrDefault(0f)
+    }
     private val keyguard = dialog.context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     private var oldAttrs: WindowManager.LayoutParams? = null
     private var oldBackground: android.graphics.drawable.Drawable? = null
@@ -647,6 +655,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             flags = flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
             setBlurBehindRadius(0)
             windowAnimations = 0
+            if(requestedRefresh>0f){ preferredDisplayModeId=0; preferredRefreshRate=requestedRefresh }
         }
         // Cancel only this dialog's decor property animation; do not touch global SystemUI animations.
         root.animate().cancel()
@@ -705,6 +714,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         a.flags=a.flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
         if(mixer!=null)a.flags=a.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         a.dimAmount=0f;a.setBlurBehindRadius(0);a.windowAnimations=0
+        if(requestedRefresh>0f){a.preferredDisplayModeId=0;a.preferredRefreshRate=requestedRefresh}
     }
     private fun pinWindow() {
         val w=window ?: return
@@ -721,12 +731,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val clear=WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
         val mixerFlags=WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         if(a.gravity != (Gravity.TOP or Gravity.LEFT) || a.x!=target.left-bounds.left || a.y!=target.top-bounds.top ||
-            a.width!=target.width() || a.height!=target.height() || a.flags and clear != 0 || (mixer!=null && (a.flags and mixerFlags)!=mixerFlags) || a.windowAnimations!=0 || a.dimAmount!=0f || a.blurBehindRadius!=0) {
+            a.width!=target.width() || a.height!=target.height() || a.flags and clear != 0 || (mixer!=null && (a.flags and mixerFlags)!=mixerFlags) || a.windowAnimations!=0 || a.dimAmount!=0f || a.blurBehindRadius!=0 || (requestedRefresh>0f && (a.preferredDisplayModeId!=0 || a.preferredRefreshRate!=requestedRefresh))) {
             w.attributes=WindowManager.LayoutParams().apply {
                 copyFrom(a); gravity=Gravity.TOP or Gravity.LEFT
                 x=target.left-bounds.left; y=target.top-bounds.top
                 width=target.width(); height=target.height()
                 flags=flags and clear.inv(); if(mixer!=null) flags=flags or mixerFlags; dimAmount=0f; setBlurBehindRadius(0); windowAnimations=0
+                if(requestedRefresh>0f){preferredDisplayModeId=0;preferredRefreshRate=requestedRefresh}
             }
         }
         val radius=(w.call("getBackgroundBlurRadius") as? Int) ?: (w.field("mBackgroundBlurRadius") as? Int)
