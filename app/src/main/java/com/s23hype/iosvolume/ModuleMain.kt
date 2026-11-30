@@ -72,7 +72,7 @@ class ModuleMain : XposedModule() {
                 guarded {
                     val dialog = chain.thisObject as Dialog
                     val state = chain.args.firstOrNull()
-                    if (dialog.isShowing) ensureSession(dialog)?.sync(state)
+                    if (dialog.isShowing) (sessions[dialog] ?: ensureSession(dialog))?.sync(state)
                 }
                 result
             }
@@ -97,7 +97,7 @@ class ModuleMain : XposedModule() {
                         val dialog = chain.thisObject.field("dialog") as? Dialog
                         val state = chain.args.firstOrNull()
                         if (dialog != null && dialog.isShowing) {
-                            ensureSession(dialog)?.panelUpdated(state)
+                            (sessions[dialog] ?: ensureSession(dialog))?.panelUpdated(state)
                         }
                     }
                     result
@@ -264,8 +264,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private val hideStock = ViewTreeObserver.OnPreDrawListener {
         if (committed && !closed) {
-            suppressNative()
-            pinWindow()
+            try { suppressNative(); pinWindow() }
+            catch (e: Throwable) { Log.e("iOSVolume", "Window stabilization failed", e); main.post { close() } }
         }
         true
     }
@@ -478,6 +478,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         root.animate().cancel()
         root.translationX=0f; root.translationY=0f; root.scaleX=1f; root.scaleY=1f
         root.alpha=1f
+        if (oldBlurRadius != null) w.setBackgroundBlurRadius(0)
         main.postDelayed(readinessTimeout, 650L)
         v.open(pressCount >= 2)
         v.setPressCount(pressCount)
@@ -565,6 +566,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         return try { v.handle(event) } catch (e: Throwable) { close(); false }
     }
     fun animateClose() {
+        if (closing || closed) return
         if (committed) {
             closing = true
             main.removeCallbacks(tick)
@@ -583,6 +585,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if (installed) {
             runCatching { if (committed) { window?.setBackgroundDrawable(oldBackground); decor?.background = oldBackground; decor?.foreground = oldForeground; decor?.elevation = oldElevation; decor?.translationZ = oldTranslationZ; decor?.outlineProvider = oldOutline; decor?.clipToOutline = oldClipToOutline; oldBlurRadius?.let { window?.setBackgroundBlurRadius(it) }; oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) } } }
             runCatching {
+                oldBlurRadius?.let { window?.setBackgroundBlurRadius(it) }
                 oldPadding?.let { decor?.setPadding(it[0],it[1],it[2],it[3]) }
                 savedNativeTransform?.let { a -> decor?.let { r -> r.translationX=a[0]; r.translationY=a[1]; r.scaleX=a[2]; r.scaleY=a[3]; r.alpha=a[4] } }
                 oldAttrs?.let { window?.attributes = it }
