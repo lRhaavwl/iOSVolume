@@ -260,9 +260,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private val keyguard = dialog.context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     // Only decorate the existing Samsung volume window. Never request dismissal of
     // keyguard, change secure flags or capture lock-screen pixels.
-    private fun locked():Boolean=runCatching{keyguard.isKeyguardLocked}.getOrDefault(true) || dialog.field("panelView")?.field("isLockscreen")==true
+    private fun keyguardShowing():Boolean=runCatching{keyguard.isKeyguardLocked}.getOrDefault(true)
+    private fun locked():Boolean=keyguardShowing() || dialog.field("panelView")?.field("isLockscreen")==true
     @Volatile private var installedLocked=false
-    private fun lockTransition():Boolean=installed && installedLocked!=locked()
+    private var installedKeyguard=false
+    // Samsung may publish isLockscreen a frame later than keyguard.
+    private fun lockTransition():Boolean=installed && (installedKeyguard!=keyguardShowing() || (!installedLocked && locked()))
+    private fun prepareBudget():Long=if(locked() && settings.lockscreenBar)600L else 220L
     private var oldAttrs: WindowManager.LayoutParams? = null
     private var oldBackground: android.graphics.drawable.Drawable? = null
     private data class NativeState(val alpha: Float, val visibility: Int)
@@ -365,6 +369,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     fun keyPulse(stream:Int) {
         if(closed || stockOnly || stream!=panelStream() || !dialog.isShowing)return
+        if(lockTransition()){dialog.dismiss();return}
         if(closing)reviveForKey()
         val now=SystemClock.uptimeMillis()
         // FROM_KEY is a fallback for firmware missing Samsung DOWN/UP.
@@ -389,7 +394,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var settings = landscapeSettings(cachedSettings)
     private var settingsLoaded=haveCachedSettings
     private var stockOnly=false
-    private fun settleStock(){stockOnly=true;main.removeCallbacks(prepare);stopWatchingFirstDraw()}
+    private fun settleStock(){
+        if(!stockOnly)Log.i("iOSVolume","Keeping stock panel: locked=${locked()}, stream=${panelStream()}, enabled=${settings.lockscreenBar}, elapsed=${SystemClock.uptimeMillis()-startedAt}ms")
+        stockOnly=true;main.removeCallbacks(prepare);stopWatchingFirstDraw()
+    }
     private var latestState: Any? = null
     private var firstDrawRoot: View? = null
     private val firstDraw = ViewTreeObserver.OnPreDrawListener {
@@ -398,8 +406,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             // Unsupported panels immediately keep their normal Samsung rendering.
             val supported=mediaOnly()
             val stream=panelStream()
-            val waiting=SystemClock.uptimeMillis()-startedAt<220L
-            if(waiting && (supported || stream<0)) {
+            val waiting=SystemClock.uptimeMillis()-startedAt<prepareBudget()
+            val waitingForLockState=locked() && settings.lockscreenBar && !hasUnsupportedPanelState()
+            if(waiting && (supported || stream<0 || waitingForLockState)) {
                 main.removeCallbacks(prepare);main.post(prepare)
                 firstDrawRoot?.postInvalidateOnAnimation()
                 false
@@ -429,10 +438,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 if (installed && installedLocked && !settings.lockscreenBar){dialog.dismiss();return@post}
                 if (installed) {
                     capsule?.setStyle(settings)
+                    if(installedLocked)decor?.let{syncLockSide(it)}
                     if(stableSurface && moved)layoutCapsule()
                     mixer?.setMotion(settings.motion)
                     mixer?.setAppSettings(settings)
-                    if (moved && mixer==null) reposition() else if(materialChanged)resetCapture()
+                    if (moved && mixer==null && !installedLocked) reposition() else if(materialChanged)resetCapture()
                 } else if(!stockOnly) { main.removeCallbacks(prepare); main.post(prepare) }
             }
         }
@@ -492,9 +502,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 if(layoutWaitStarted==0L)layoutWaitStarted=SystemClock.uptimeMillis()
                 val exact=kotlin.math.abs(xy[0]-target.left)<=px(8f) && kotlin.math.abs(xy[1]-target.top)<=px(8f)
                 // Do not accept a displaced OEM window solely because time elapsed.
-                val ready=visibleWindow(root,target) && (exact || (entranceStarted && kotlin.math.abs(xy[0]-target.left)<=px(12f) && kotlin.math.abs(xy[1]-target.top)<=px(12f)))
+                val ready=if(installedLocked)lockWindowReady(root) else visibleWindow(root,target) && (exact || (entranceStarted && kotlin.math.abs(xy[0]-target.left)<=px(12f) && kotlin.math.abs(xy[1]-target.top)<=px(12f)))
                 if(!ready)root.postInvalidateOnAnimation()
                 else if(!entranceStarted){
+                    if(installedLocked)syncLockSide(root)
                     entranceStarted=true
                     capsule?.open(settings.thinFirst || subsequentKey)
                 }
@@ -623,6 +634,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private var installedBounds:Rect?=null
     private fun applyPlacement(a:WindowManager.LayoutParams){
+        if(installedLocked){
+            // Keyguard policy owns gravity, offsets, insets and flags.
+            val size=planned(true);a.width=size.width();a.height=size.height();return
+        }
         val bounds=screenBounds();val target=planned()
         a.gravity=Gravity.TOP or Gravity.LEFT
         a.x=target.left-bounds.left;a.y=target.top-bounds.top
@@ -643,6 +658,20 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             a.flags and flags==flags && a.fitInsetsTypes==0 &&
             a.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST==WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING &&
             a.layoutInDisplayCutoutMode==WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    }
+    private fun lockWindowReady(root:View):Boolean{
+        if(root.width<px(if(settings.horizontalBar)180f else 65f) || root.height<px(if(settings.horizontalBar)72f else 190f))return false
+        val xy=IntArray(2);root.getLocationOnScreen(xy)
+        val actual=Rect(xy[0],xy[1],xy[0]+root.width,xy[1]+root.height)
+        val screen=screenBounds()
+        if(!actual.intersect(screen))return false
+        return actual.width()>=root.width*.90f && actual.height()>=root.height*.90f
+    }
+    private fun syncLockSide(root:View){
+        if(!installedLocked || settings.horizontalBar || root.width<=0)return
+        val xy=IntArray(2);root.getLocationOnScreen(xy)
+        val right=xy[0]+root.width/2>screenBounds().centerX()
+        capsule?.setStyle(settings.copy(right=right))
     }
     private fun supportedWindow():Boolean{
         val bounds=screenBounds()
@@ -842,12 +871,18 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             ?: (panel.field("activeStream") as? Int)?.takeIf{it>=0}
             ?: (latestState.call("getActiveStream") as? Int)?.takeIf{it>=0} ?: -1
     }
+    private fun hasUnsupportedPanelState():Boolean{
+        val panel=dialog.field("panelView") ?: return false
+        val state=panel.field("panelState") ?: latestState
+        return state.call("isExpanded")==true || state.call("isDualAudio")==true || panel.field("isDualViewEnabled")==true
+    }
     private fun mediaOnly(): Boolean {
         val panel=dialog.field("panelView") ?: return false
-        val state=panel.field("panelState") ?: latestState ?: return false
-        val active=panelStream()
-        if(!VolumeRoute.supported(active) || (locked() && !settings.lockscreenBar))return false
-        if(state.call("isExpanded")==true || state.call("isDualAudio")==true || panel.field("isDualViewEnabled")==true)return false
+        val isLocked=locked()
+        if(!VolumeRoute.supported(panelStream()) || (isLocked && !settings.lockscreenBar))return false
+        // The lock-screen active stream may be valid before panelState arrives.
+        if(!isLocked && panel.field("panelState")==null && latestState==null)return false
+        if(hasUnsupportedPanelState())return false
         return supportedWindow()
     }
     fun begin() {
@@ -881,7 +916,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun preparePanel() {
         if (closed || installed || stockOnly) return
         // A delayed callback must not take over a native dialog that already drew.
-        if(SystemClock.uptimeMillis()-startedAt>=220L){settleStock();return}
+        if(SystemClock.uptimeMillis()-startedAt>=prepareBudget()){settleStock();return}
         if(!settingsLoaded && SystemClock.uptimeMillis()-startedAt<60L){main.removeCallbacks(prepare);main.postDelayed(prepare,12L);return}
         try {
             val root = window?.decorView as? FrameLayout
@@ -891,7 +926,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 install(root)
                 return
             }
-            if (SystemClock.uptimeMillis() - startedAt < 220L) main.postDelayed(prepare, 16L)
+            if (SystemClock.uptimeMillis() - startedAt < prepareBudget()) main.postDelayed(prepare, 16L)
             else {
                 val panel=dialog.field("panelView")
                 val state=panel?.field("panelState") ?: latestState
@@ -1138,6 +1173,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         decor = root
         installed = true
         installedBounds=screenBounds()
+        installedKeyguard=keyguardShowing()
         installedLocked=locked()
         root.setPadding(0,0,0,0)
         root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
@@ -1155,18 +1191,20 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         w.attributes = WindowManager.LayoutParams().apply {
             copyFrom(w.attributes)
             applyPlacement(this)
-            dimAmount = 0f
-            flags = flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
-            setBlurBehindRadius(0)
-            windowAnimations = 0
-            if(requestedRefresh>0f){ preferredDisplayModeId=0; preferredRefreshRate=requestedRefresh }
+            if(!installedLocked){
+                dimAmount = 0f
+                flags = flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
+                setBlurBehindRadius(0)
+                windowAnimations = 0
+                if(requestedRefresh>0f){ preferredDisplayModeId=0; preferredRefreshRate=requestedRefresh }
+            }
         }
         // Cancel only this dialog's decor property animation; do not touch global SystemUI animations.
         root.animate().cancel()
         root.translationX=0f; root.translationY=0f; root.scaleX=1f; root.scaleY=1f
         root.alpha=1f
         if (oldBlurRadius != null) w.setBackgroundBlurRadius(0)
-        main.postDelayed(readinessTimeout, 850L)
+        main.postDelayed(readinessTimeout, if(installedLocked)1200L else 850L)
         // The pre-draw gate starts the entrance only after the actual window reaches its chosen edge.
         root.postInvalidateOnAnimation()
         main.post(sampleVolume)
@@ -1185,7 +1223,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         // Samsung's native entrance translation can be large. Validate the
         // actual drawn view and window size, not its transient screen coordinates.
         val target=planned()
-        if(!visibleWindow(root,target) || kotlin.math.abs(screen[0]-target.left)>px(12f) || kotlin.math.abs(screen[1]-target.top)>px(12f))return
+        if(installedLocked){if(!lockWindowReady(root))return}
+        else if(!visibleWindow(root,target) || kotlin.math.abs(screen[0]-target.left)>px(12f) || kotlin.math.abs(screen[1]-target.top)>px(12f))return
         try {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             window?.setBackgroundBlurRadius(0)
@@ -1215,6 +1254,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     fun constrainAttributes(a:WindowManager.LayoutParams) {
         if(!installed || closed)return
         applyPlacement(a)
+        if(installedLocked)return
         a.flags=a.flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
         if(stableSurface || (mixer!=null && !restoringCapsule))a.flags=a.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         a.dimAmount=0f;a.setBlurBehindRadius(0);a.windowAnimations=0
@@ -1223,6 +1263,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun pinWindow() {
         val w=window ?: return
         val root=decor ?: return
+        if(installedLocked){
+            val a=w.attributes;val size=planned(true)
+            if(a.width!=size.width() || a.height!=size.height())w.attributes=WindowManager.LayoutParams().apply{copyFrom(a);applyPlacement(this)}
+            return
+        }
         if(stableSurface)layoutCapsule()
         // Samsung can rewrite window flags/position on state changes and during dismiss.
         // Keep the custom window in the chosen location and keep native blur disabled.
