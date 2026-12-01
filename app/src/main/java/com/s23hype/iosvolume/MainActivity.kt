@@ -141,6 +141,7 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility=0
         blurSupported=runCatching{windowManager.isCrossWindowBlurEnabled}.getOrDefault(false)
         val root=FrameLayout(this)
+        root.post{RefreshTarget.apply(window,root)}
         atmosphere=SettingsAtmosphere(this)
         root.addView(atmosphere,FrameLayout.LayoutParams(-1,-1))
         val scroll=ScrollView(this).apply{isFillViewport=true;isVerticalScrollBarEnabled=false;clipToPadding=false}
@@ -225,7 +226,8 @@ class MainActivity : Activity() {
         for(choice in listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,startup,motion)){
             choice.source={atmosphere.sourceFor(choice)};glassViews.add(choice)
         }
-        atmosphere.onFrame={if(settings.theme==2)glassViews.forEach{if(it.isShown)it.invalidate()}}
+        val visibleGlass=Rect()
+        atmosphere.onFrame={if(settings.theme==2)glassViews.forEach{if(it.isShown && it.getGlobalVisibleRect(visibleGlass))it.postInvalidateOnAnimation()}}
         scroll.setOnScrollChangeListener{_,_,_,_,_->if(settings.theme==2)glassViews.forEach{it.invalidate()}}
         setContentView(root);root.requestApplyInsets()
         render(false);applyTheme()

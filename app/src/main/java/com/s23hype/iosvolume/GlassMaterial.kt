@@ -54,7 +54,7 @@ internal class LiquidMaterial(private val density:Float){
             LiquidGlassShader.update(shader,r.left,r.top,r.width(),r.height(),radii,tint,if(volumeOptics){if(heavy)heavyStyle else volumeStyle}else style,density,optical=if(volumeOptics)1f else 0f)
             shader.setInputShader("image",source)
             shader.setInputShader("softImage",softSource ?: source)
-            shader.setFloatUniform("bodySoftness",if(!volumeOptics)0f else if(heavy).025f else .10f)
+            shader.setFloatUniform("bodySoftness",if(!volumeOptics || softSource==null || heavy)0f else .06f)
             p.style=Paint.Style.FILL;p.color=Color.WHITE;p.shader=shader;p.alpha=opacity.coerceIn(0,255)
             c.drawRoundRect(r,rad,rad,p);true
         }catch(e:Throwable){failed=true;android.util.Log.w("iOSVolume","Liquid material fallback",e);false}

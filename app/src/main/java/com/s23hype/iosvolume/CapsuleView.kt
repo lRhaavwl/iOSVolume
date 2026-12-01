@@ -42,6 +42,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var crop = Rect()
     private var scale = 1f
     private var scaleY = 1f
+    private var blurScaleX=1f
+    private var blurScaleY=1f
     private var frame: Bitmap? = null
     private val lastShape = RectF()
     private var backdropDirty = true
@@ -122,6 +124,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private fun lerp(a: Float,b: Float,t: Float) = a + (b-a)*t
     fun setBackdrop(bitmap: Bitmap?, rect: Rect, sampleScale: Float, sampleScaleY: Float,raw:Bitmap?=null) {
         frame = bitmap; crop = Rect(rect); scale = sampleScale; scaleY = sampleScaleY
+        blurScaleX=bitmap?.let{it.width.toFloat()/rect.width().coerceAtLeast(1)} ?: sampleScale
+        blurScaleY=bitmap?.let{it.height.toFloat()/rect.height().coerceAtLeast(1)} ?: sampleScaleY
         backgroundShader = bitmap?.let{BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }}
         rawShader=raw?.let{BitmapShader(it,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply{setFilterMode(BitmapShader.FILTER_MODE_LINEAR)}}
         backdropDirty = true
@@ -305,12 +309,15 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             if(backdropDirty){
                 matrix.setScale(1f/scale,1f/scaleY)
                 matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
-                shader?.setLocalMatrix(matrix);rawShader?.setLocalMatrix(matrix);backdropDirty=false
+                rawShader?.setLocalMatrix(matrix)
+                matrix.setScale(1f/blurScaleX,1f/blurScaleY)
+                matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
+                shader?.setLocalMatrix(matrix);backdropDirty=false
             }
         }
         val opacity=(vis*255).toInt()
         if(materialTheme!=2 || expansion<.20f || !liquidMaterial.draw(c,p,shape,radius,rawShader ?: shader,opacity,0x301c2331,volumeOptics=true,heavy=heavyGlass,softSource=shader))
-            GlassMaterial.surface(c,p,shape,radius,shader,materialTheme,opacity,expansion)
+            GlassMaterial.surface(c,p,shape,radius,shader ?: if(materialTheme==2)rawShader else null,materialTheme,opacity,expansion)
         c.restoreToCount(glassClip)
         p.color=Color.argb((vis*255).toInt(),250,250,248)
         c.drawPath(fillPath,p)

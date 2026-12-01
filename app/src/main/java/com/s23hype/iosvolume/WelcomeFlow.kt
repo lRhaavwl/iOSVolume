@@ -66,6 +66,7 @@ internal class WelcomeFlow(private val activity:Activity){
         val scroll=ScrollView(activity).apply{isVerticalScrollBarEnabled=false;addView(shell,FrameLayout.LayoutParams(-1,-2))}
         d.setContentView(scroll);d.setCancelable(!required);d.setCanceledOnTouchOutside(!required)
         d.show()
+        d.window?.let{RefreshTarget.apply(it,scroll)}
         d.window?.apply{
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);setDimAmount(.64f)
             setLayout((activity.resources.displayMetrics.widthPixels-dp(34)).coerceAtMost(dp(420)),WindowManager.LayoutParams.WRAP_CONTENT)

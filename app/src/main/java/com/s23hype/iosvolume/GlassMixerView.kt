@@ -144,6 +144,8 @@ internal class GlassMixerView(
     private var crop=Rect()
     private var sx=1f
     private var sy=1f
+    private var blurSx=1f
+    private var blurSy=1f
     private var progress=0f
     private val originCapsule=RectF()
     private var originVolume=0f
@@ -222,7 +224,7 @@ internal class GlassMixerView(
         appsOpen=on;appPage.show(on);active=-1;modePress=-1;modeDragging=false
         pageAnimator?.cancel();pageAnimator=ValueAnimator.ofFloat(pageBlend,if(on)1f else 0f).apply{
             duration=360L;interpolator=android.view.animation.PathInterpolator(.25f,.1f,.25f,1f)
-            addUpdateListener{pageBlend=it.animatedValue as Float;postInvalidateOnAnimation()};start()
+            addUpdateListener{pageBlend=it.animatedValue as Float;glassSurface.postInvalidateOnAnimation();postInvalidateOnAnimation()};start()
         }
     }
     private fun drawTabs(c:Canvas,alpha:Float){
@@ -301,7 +303,10 @@ internal class GlassMixerView(
         if(disposed) return
         backdrop=BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }
         blurredBackdrop=blurred?.let{BitmapShader(it,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply{setFilterMode(BitmapShader.FILTER_MODE_LINEAR)}}
-        crop.set(rect); sx=x; sy=y; shaderDirty=true
+        crop.set(rect); sx=x; sy=y
+        blurSx=blurred?.let{it.width.toFloat()/rect.width().coerceAtLeast(1)} ?: x
+        blurSy=blurred?.let{it.height.toFloat()/rect.height().coerceAtLeast(1)} ?: y
+        shaderDirty=true
         updateBackdropMatrix()
         // The hardware backdrop layer and dispatchDraw have independent display lists.
         // Refresh both when a new capture arrives, even when no volume changes.
@@ -406,7 +411,7 @@ internal class GlassMixerView(
         if(!optical){
             // Every non-refractive track samples the real live blur, not the
             // already-rendered parent background or a clear translucent tint.
-            GlassMaterial.surface(c,paint,r,rad,blurredBackdrop,materialTheme,alpha,1f)
+            GlassMaterial.surface(c,paint,r,rad,blurredBackdrop ?: if(materialTheme==2)backdrop else null,materialTheme,alpha,1f)
             if(materialTheme==1){
                 paint.color=Color.argb((alpha*.12f).toInt(),230,238,250)
                 c.drawRoundRect(r,rad,rad,paint)
@@ -415,7 +420,7 @@ internal class GlassMixerView(
     }
     private fun drawPanelMaterial(c:Canvas,r:RectF,rad:Float,theme:Int,opacity:Int,lens:LiquidMaterial){
         if(theme!=2 || !lens.draw(c,p,r,rad,backdrop ?: blurredBackdrop,opacity,0x301c2331,volumeOptics=true,heavy=heavyGlass,softSource=blurredBackdrop))
-            GlassMaterial.surface(c,p,r,rad,blurredBackdrop,theme,opacity,1f)
+            GlassMaterial.surface(c,p,r,rad,blurredBackdrop ?: if(theme==2)backdrop else null,theme,opacity,1f)
         GlassMaterial.edge(c,p,r,rad,theme,opacity,d)
     }
     private fun prepareGeometry() {
@@ -432,7 +437,10 @@ internal class GlassMixerView(
         getLocationOnScreen(loc)
         matrix.setScale(1f/sx,1f/sy)
         matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
-        backdrop?.setLocalMatrix(matrix);blurredBackdrop?.setLocalMatrix(matrix)
+        backdrop?.setLocalMatrix(matrix)
+        matrix.setScale(1f/blurSx,1f/blurSy)
+        matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
+        blurredBackdrop?.setLocalMatrix(matrix)
     }
     private fun drawBackdrop(c:Canvas) {
         if(disposed || width<dp(120f) || height<dp(200f))return

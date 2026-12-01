@@ -66,7 +66,7 @@ object LiquidGlassShader {
             float d = dist - radius;
             float2 normal = q / max(dist, 0.0001);
             // Keep the upstream rounded-box path for non-capsule/joined geometry.
-            if (join > 0.5 || abs(radii.x - radius) > 0.5) {
+            if (join > 0.5 || (optical < 0.5 && abs(radii.x - radius) > 0.5)) {
                 float2 e = float2(1.0, 0.0);
                 d = shape(coord);
                 normal = float2(shape(coord + e.xy) - shape(coord - e.xy), shape(coord + e.yx) - shape(coord - e.yx));
@@ -111,18 +111,21 @@ object LiquidGlassShader {
             if (optical < 0.5) softened = image.eval(lens + float2(blur, -blur));
             color = mix(center, softened, half(0.25 * (1.0 - optical)));
             if (optical > 0.5) {
-                // A small opposing RGB offset at the curved rim, not a rainbow overlay.
-                float2 split = normal * min(refraction * 0.035, 1.5) * bend;
-                half4 redSample = image.eval(lens - split);
-                half4 blueSample = image.eval(lens + split);
-                color.r = mix(color.r, redSample.r, half(bend * 0.48));
-                color.b = mix(color.b, blueSample.b, half(bend * 0.48));
+                // The clear interior needs only one sample. Extra optical taps
+                // belong exclusively to the curved edge.
+                if (bend > 0.08) {
+                    float2 split = normal * min(refraction * 0.035, 1.5) * bend;
+                    half4 redSample = image.eval(lens - split);
+                    half4 blueSample = image.eval(lens + split);
+                    color.r = mix(color.r, redSample.r, half(bend * 0.48));
+                    color.b = mix(color.b, blueSample.b, half(bend * 0.48));
+                }
             } else {
                 color.r = mix(color.r, softened.r, half(dispersion * band));
                 color.b = mix(color.b, softened.b, half(dispersion * band));
             }
             // Diffused glass body, with sharper optical refraction only around the bevel.
-            if (optical > 0.5) {
+            if (optical > 0.5 && bodySoftness > 0.001) {
                 half4 body = softImage.eval(lens);
                 color = mix(color, body, half(bodySoftness * (1.0 - bend)));
             }

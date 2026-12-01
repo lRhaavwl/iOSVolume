@@ -267,7 +267,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var oldOutline: android.view.ViewOutlineProvider? = null
     private var oldClipToOutline = false
     private var lastCaptureStart = 0L
-    private var captureScale=.68f
+    private var captureScale=.72f
     private var captureCost=8f
     private var statSince=0L
     private var statFrames=0
@@ -276,10 +276,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val now=SystemClock.uptimeMillis()
         val cost=(now-lastCaptureStart).coerceAtLeast(1L).toFloat()
         captureCost=captureCost*.85f+cost*.15f
-        if(mixer!=null) {
-            if(captureCost>26f)captureScale=(captureScale-.025f).coerceAtLeast(.48f)
-            else if(captureCost<15f)captureScale=(captureScale+.015f).coerceAtMost(.85f)
-        }
+        // Budget against the display period, not a 40 FPS target.
+        val budget=if(requestedRefresh>=110f)9f else 16f
+        if(captureCost>budget*1.40f)captureScale=(captureScale-.025f).coerceAtLeast(.48f)
+        else if(captureCost<budget*.90f)captureScale=(captureScale+.015f).coerceAtMost(.90f)
         if(statSince==0L)statSince=now
         statFrames++
         if(now-statSince>=1500L) {
@@ -657,12 +657,16 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             source.offset((oldXY[0]-(if(stableSurface)actual[0]else target.left)).toFloat(),(oldXY[1]-(if(stableSurface)actual[1]else target.top)).toFloat())
             view.setOrigin(source,old.displayedLevel())
             view.setAudioGlyph(routeIcon)
+            // A capsule-sized capture cannot cover the expanded mixer. Let the
+            // first mixer capture replace it; during the morph only reuse pixels
+            // that actually exist in the previous crop.
             lastGlassFrame?.let{view.setBackdrop(it,lastGlassCrop,lastGlassX,lastGlassY,lastBlurFrame)}
             mixerOriginalFlags=window?.attributes?.flags
             touchMixerTimeout()
             main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss); ownDismissAfterMixer=false
             root.addView(view,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT,Gravity.TOP or Gravity.LEFT))
             old.cancelGesture(); old.visibility=View.INVISIBLE
+            RefreshTarget.request(view,requestedRefresh)
             if(stableSurface){
                 // No WindowManager resize: the two renderers share screen coordinates.
                 root.requestLayout();root.postInvalidateOnAnimation()
@@ -953,21 +957,26 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             if(!visibleWindow(root,expected)){pinWindow();main.postDelayed(tick,48L);return}
             val captureX=loc[0];val captureY=loc[1]
             // Only capture the small capsule region, not the entire dialog.
-            val r = if(mixer!=null || stableSurface) {
+            val r = if(mixer!=null) {
                 val target=planned()
                 if(root.width<target.width()-px(8f) || root.height<target.height()-px(8f)) { main.postDelayed(tick,24L); return }
                 Rect(loc[0],loc[1],loc[0]+root.width,loc[1]+root.height)
             } else {
-                Rect(loc[0],loc[1]+px(8f),loc[0]+root.width,loc[1]+root.height)
+                val v=capsule ?: return
+                val xy=IntArray(2);v.getLocationOnScreen(xy)
+                Rect(xy[0],xy[1],xy[0]+v.width,xy[1]+v.height)
             }
-            val margin=px(if(mixer!=null || stableSurface) 56f else 16f)
+            val margin=px(if(mixer!=null) 40f else 22f)
             r.inset(-margin, -margin); if (!r.intersect(bounds)) { close(); return }
             val display = root.display?.displayId ?: 0
             pending = true; val id = ++serial
             val forMixer=mixer!=null
             val optical=if(forMixer)settings.mixerTheme==2 || settings.sliderTheme==2 else settings.sliderTheme==2
-            val wanted=if(optical){if(forMixer)captureScale else .80f}else .40f
-            val pixelLimit=if(optical)850_000.0 else 350_000.0
+            // In pure Liquid Glass the sharp frame is the complete optical input.
+            // Only frost/blur (or mixed-material morphs) need a CPU blur texture.
+            val needsBlur=if(forMixer)settings.mixerTheme!=2 || settings.sliderTheme!=2 else settings.sliderTheme!=2
+            val wanted=if(optical)captureScale.coerceAtLeast(if(forMixer).48f else .70f)else .32f
+            val pixelLimit=if(optical)600_000.0 else 240_000.0
             val scale=wanted.coerceAtMost(kotlin.math.sqrt(pixelLimit/(r.width().toDouble()*r.height())).toFloat()).coerceIn(.20f,1f)
             main.postDelayed({ if (!closed && pending && id == serial) { pending = false; serial++; retry() } }, if(forMixer) 700L else 350L)
             worker.post {
@@ -989,14 +998,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             android.graphics.Bitmap.createBitmap(captured,l,t,w,h)
                         } else captured
                     }.getOrNull() else null
-                    val blurred=if(bitmap!=null)runCatching{
-                        if(!optical || scale<=.42f)mixerBlur.apply(bitmap,px(10f)*scale)
-                        else{
-                            val ratio=.40f/scale
-                            val small=android.graphics.Bitmap.createScaledBitmap(bitmap,(bitmap.width*ratio).toInt().coerceAtLeast(2),(bitmap.height*ratio).toInt().coerceAtLeast(2),true)
-                            val soft=mixerBlur.apply(small,px(10f)*scale*ratio)
-                            android.graphics.Bitmap.createScaledBitmap(soft,bitmap.width,bitmap.height,true)
-                        }
+                    val blurred=if(needsBlur && bitmap!=null)runCatching{
+                        // Keep the smaller blur texture at native size; the GPU maps
+                        // it independently. Avoid allocating a second full-sized bitmap.
+                        val ratio=(.26f/scale).coerceAtMost(1f)
+                        val small=if(ratio<.99f)android.graphics.Bitmap.createScaledBitmap(bitmap,(bitmap.width*ratio).toInt().coerceAtLeast(2),(bitmap.height*ratio).toInt().coerceAtLeast(2),true)else bitmap
+                        mixerBlur.apply(small,px(10f)*scale*ratio)
                     }.onFailure{Log.w("iOSVolume","Mixer blur unavailable",it)}.getOrNull() else null
                     main.post {
                         if (closed || id != serial || !pending) return@post
@@ -1078,6 +1085,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         root.setPadding(0,0,0,0)
         root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
         capsule = v
+        RefreshTarget.request(v,requestedRefresh)
         stableSurface=enableStableSurface(root)
         if(stableSurface)layoutCapsule()
         root.viewTreeObserver.addOnPreDrawListener(initialPosition)
