@@ -45,20 +45,21 @@ internal class WelcomeFlow(private val activity:Activity){
     }
     fun reviewBeta(){beta(true)}
     private fun beta(review:Boolean){
-        page(0,"Public Beta","iOSVolume · 0.9.12\nMade by s23_hype",!review){box->
+        page(0,"Public Beta","iOSVolume · 0.9.13\n${UiText.tr(activity,"Made by s23_hype")}",!review){box->
             val tag=label("EARLY ACCESS",11f,0xffb8eaff.toInt(),true).apply{
                 letterSpacing=.12f
                 background=GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0x222db6de);setStroke(dp(1),0x5588dfff)}
                 setPadding(dp(14),dp(7),dp(14),dp(7))
             }
             box.addView(tag,LinearLayout.LayoutParams(-2,-2).apply{gravity=Gravity.CENTER_HORIZONTAL;bottomMargin=dp(14)})
+            box.addView(button("Language",false){UiText.choose(activity)},LinearLayout.LayoutParams(-1,dp(44)).apply{bottomMargin=dp(8)})
             val info=label("This is an experimental SystemUI module. Some animations, glass effects and volume controls may behave differently across Samsung devices and One UI versions.\n\nEnable only System UI in LSPosed and restart once. If the module causes instability, disable it and restart your device.\n\nReport issues with your device model, One UI version and a screen recording (avoid sharing private content).",13f,0xffd0d7e3.toInt()).apply{gravity=Gravity.START;setLineSpacing(dp(3).toFloat(),1f)}
             box.addView(info,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(12)})
             if(review){
                 box.addView(button("Close",true){dismiss()},LinearLayout.LayoutParams(-1,dp(51)))
             }else{
                 val consent=CheckBox(activity).apply{
-                    text="I understand this is a public beta.";textSize=13f;setTextColor(Color.WHITE)
+                    text=UiText.tr(activity,"I understand this is a public beta.");textSize=13f;setTextColor(Color.WHITE)
                     buttonTintList=ColorStateList.valueOf(0xff91d8eb.toInt())
                 }
                 box.addView(consent,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
@@ -75,11 +76,11 @@ internal class WelcomeFlow(private val activity:Activity){
         }
     }
     private fun label(t:String,size:Float,color:Int=Color.WHITE,medium:Boolean=false)=TextView(activity).apply{
-        text=t;textSize=size;setTextColor(color);gravity=Gravity.CENTER
+        text=UiText.tr(activity,t);textSize=size;setTextColor(color);gravity=Gravity.CENTER
         typeface=Typeface.create(if(medium)"sans-serif-medium" else "sans-serif",Typeface.NORMAL)
     }
     private fun button(title:String,primary:Boolean,click:()->Unit)=Button(activity).apply{
-        text=title;isAllCaps=false;textSize=14f;setTextColor(Color.WHITE)
+        text=UiText.tr(activity,title);isAllCaps=false;textSize=14f;setTextColor(Color.WHITE)
         minHeight=0;minimumHeight=0
         val bg=GradientDrawable().apply{setColor(if(primary)0xff21436a.toInt() else 0x192b354a);cornerRadius=dp(18).toFloat();setStroke(dp(1),0x35b9d8fa)}
         background=RippleDrawable(ColorStateList.valueOf(0x30ffffff),bg,null)

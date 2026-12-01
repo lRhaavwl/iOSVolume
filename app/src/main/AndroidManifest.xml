@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
  <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
- <application android:label="iOSVolume" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
+ <application android:label="iOSVolume" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:allowBackup="false" android:supportsRtl="true" android:localeConfig="@xml/locales_config" android:theme="@android:style/Theme.Material.NoActionBar">
   <provider android:name=".SettingsProvider" android:authorities="com.s23hype.iosvolume.settings" android:exported="true" android:grantUriPermissions="false"/>
   <activity android:name=".MainActivity" android:theme="@style/VolumeGlassTheme" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
  </application>

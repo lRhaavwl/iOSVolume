@@ -58,6 +58,8 @@ class ModuleMain : XposedModule() {
                 val result = chain.proceed()
                 guarded {
                     val dialog = chain.thisObject as Dialog
+                    // A reused Samsung dialog may have been closed during the previous handoff.
+                    if(sessions[dialog]?.isActive()==false)sessions.remove(dialog)
                     ensureSession(dialog)
                 }
                 result
@@ -303,12 +305,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     // Only decorate the existing Samsung volume window. Never request dismissal of
     // keyguard, change secure flags or capture lock-screen pixels.
     private fun keyguardShowing():Boolean=runCatching{keyguard.isKeyguardLocked}.getOrDefault(true)
-    private fun locked():Boolean=keyguardShowing() || dialog.field("panelView")?.field("isLockscreen")==true
+    // Keyguard is authoritative. The Samsung panel field can remain true after unlock.
+    private fun locked():Boolean=keyguardShowing()
+    private fun captureBlocked():Boolean=locked() || dialog.field("panelView")?.field("isLockscreen")==true
     @Volatile private var installedLocked=false
-    private var installedKeyguard=false
     // Samsung may publish isLockscreen a frame later than keyguard.
-    private fun lockTransition():Boolean=installed && (installedKeyguard!=keyguardShowing() || (!installedLocked && locked()))
-    private fun prepareBudget():Long=if(nativeExpanded || (locked() && settings.lockscreenBar))600L else 220L
+    private fun lockTransition():Boolean=installed && !installedLocked && locked()
+    private fun prepareBudget():Long=if(nativeExpanded || (locked() && settings.lockscreenBar))700L else 320L
     private var oldAttrs: WindowManager.LayoutParams? = null
     private var oldBackground: android.graphics.drawable.Drawable? = null
     private data class NativeState(val alpha: Float, val visibility: Int)
@@ -472,7 +475,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val stream=panelStream()
             val waiting=SystemClock.uptimeMillis()-startedAt<prepareBudget()
             val waitingForLockState=((locked() && settings.lockscreenBar) || (nativeExpanded && !locked())) && !hasUnsupportedPanelState()
-            if(waiting && (supported || stream<0 || waitingForLockState)) {
+            if(waiting && (supported || stream<0 || waitingForLockState || (!hasUnsupportedPanelState() && !locked()))) {
                 main.removeCallbacks(prepare);main.post(prepare)
                 firstDrawRoot?.postInvalidateOnAnimation()
                 false
@@ -729,19 +732,26 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val actual=Rect(xy[0],xy[1],xy[0]+root.width,xy[1]+root.height)
         val screen=screenBounds()
         if(!actual.intersect(screen))return false
-        return actual.width()>=root.width*.90f && actual.height()>=root.height*.90f
+        // Native lock windows may extend into system insets. Require the actual
+        // capsule area to be visible rather than requiring 90% of a potentially
+        // larger OEM decor window to be on-screen.
+        val minimumWidth=px(if(settings.horizontalBar)180f else 76f)
+        val minimumHeight=px(if(settings.horizontalBar)72f else 205f)
+        return actual.width()>=minimumWidth && actual.height()>=minimumHeight
     }
     private fun syncLockSide(root:View){
         if(!installedLocked || settings.horizontalBar || root.width<=0)return
         val xy=IntArray(2);root.getLocationOnScreen(xy)
-        val right=xy[0]+root.width/2>screenBounds().centerX()
-        capsule?.setStyle(settings.copy(right=right))
+        val bounds=screenBounds()
+        val right=xy[0]+root.width/2>bounds.centerX()
+        val v=capsule ?: return
+        v.setStyle(settings.copy(right=right))
     }
     private fun supportedWindow():Boolean{
         val bounds=screenBounds()
         return bounds.width()>=px(245f) && bounds.height()>=px(250f)
     }
-    private fun mixerAllowed() = VolumeRoute.supported(activeAudioStream) && !locked() && supportedWindow()
+    private fun mixerAllowed() = VolumeRoute.supported(activeAudioStream) && !installedLocked && !locked() && supportedWindow()
     fun ownsDismissAnimation():Boolean=installed && !closed && !nativeExit && !nativeExpansionRequested()
     private fun nativeExpansionRequested():Boolean=!nativeExpanded && (dialog.field("panelView")?.field("panelState") ?: latestState).call("isExpanded")==true
     fun keepMixerOpen(): Boolean = !closed && !closing &&
@@ -983,7 +993,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if (closed || installed || stockOnly) return
         // A delayed callback must not take over a native dialog that already drew.
         if(SystemClock.uptimeMillis()-startedAt>=prepareBudget()){settleStock();return}
-        if(!settingsLoaded && SystemClock.uptimeMillis()-startedAt<60L){main.removeCallbacks(prepare);main.postDelayed(prepare,12L);return}
+        if(!settingsLoaded && SystemClock.uptimeMillis()-startedAt<100L){main.removeCallbacks(prepare);main.postDelayed(prepare,12L);return}
         try {
             val root = window?.decorView as? FrameLayout
             if (dialog.isShowing && mediaOnly() && root != null && root.isAttachedToWindow) {
@@ -1091,7 +1101,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun capture() {
         if (closed || closing || restoringCapsule || pending || !committed) return
-        if(locked() || installedLocked)return
+        if(installedLocked)return
+        if(captureBlocked()){if(!locked())main.postDelayed(tick,150L);return}
         // One capture at a time, paced by elapsed time instead of waiting 100 ms
         // after every callback. Spring geometry is always display-vsync driven.
         val now = SystemClock.uptimeMillis()
@@ -1142,11 +1153,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             timeoutSerial=id;main.removeCallbacks(captureTimeout)
             main.postDelayed(captureTimeout,if(forMixer)700L else 350L)
             worker.post {
-                if(closed || id!=serial || locked() || installedLocked){main.post{if(!closed && id==serial){pending=false;main.removeCallbacks(captureTimeout)}};return@post}
+                if(closed || id!=serial || captureBlocked() || installedLocked){main.post{if(!closed && id==serial){pending=false;main.removeCallbacks(captureTimeout);if(!installedLocked && !locked() && !closing)main.postDelayed(tick,150L)}};return@post}
                 val started = ScreenCaptureBridge.capture(display, r, scale, arrayOf(surface), true) { captured ->
                     worker.post process@{
                     // Drop a frame returned across a lock transition before processing it.
-                    if(closed || id!=serial || locked() || installedLocked){main.post{if(!closed && id==serial){pending=false;main.removeCallbacks(captureTimeout)}};return@process}
+                    if(closed || id!=serial || captureBlocked() || installedLocked){main.post{if(!closed && id==serial){pending=false;main.removeCallbacks(captureTimeout);if(!installedLocked && !locked() && !closing)main.postDelayed(tick,150L)}};return@process}
                     // Keep the unblurred and blurred samples paired. Both use the same
                     // crop, scale and timestamp; never pass a blurred frame to the capsule.
                     val bitmap=if(captured!=null)runCatching {
@@ -1173,7 +1184,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     main.post {
                         if (closed || id != serial || !pending) return@post
                         pending = false;main.removeCallbacks(captureTimeout)
-                        if(locked() || installedLocked)return@post
+                        if(captureBlocked() || installedLocked){if(!installedLocked && !locked() && !closed && !closing)main.postDelayed(tick,150L);return@post}
                         if (bitmap == null || bitmap.width < 2 || bitmap.height < 2) { retry(); return@post }
                         try {
                             if (!dialog.isShowing) { close(); return@post }
@@ -1251,7 +1262,6 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         decor = root
         installed = true
         installedBounds=screenBounds()
-        installedKeyguard=keyguardShowing()
         installedLocked=locked()
         root.setPadding(0,0,0,0)
         root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
@@ -1321,7 +1331,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             pinWindow()
             main.removeCallbacks(readinessTimeout)
             // Never sample the native panel during the initial handoff.
-            if(!locked() && !installedLocked)main.postDelayed(tick, 8L)
+            if(!captureBlocked() && !installedLocked)main.postDelayed(tick, 8L)
+            else if(!installedLocked)main.postDelayed(tick,150L)
             ownDismissAfterMixer=true;refreshPostMixerDismiss()
             if(nativeExpanded){
                 // Post after the first validated frame; the expanded renderer

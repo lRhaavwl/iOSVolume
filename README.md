@@ -1,4 +1,4 @@
-# iOSVolume — 0.9.12 Public Beta
+# iOSVolume — 0.9.13 Public Beta
 
 Experimental Samsung SystemUI LSPosed module by [s23_hype](https://t.me/s23_hype).
 
@@ -12,7 +12,7 @@ Experimental Samsung SystemUI LSPosed module by [s23_hype](https://t.me/s23_hype
 - Modern categorized settings, animated liquid-glass sliders, animated navigation, HSV/HEX color editor, and first-launch public beta confirmation, privacy information and optional Telegram invitation.
 
 ## Installation and compatibility
-Requires Android 16+ and a compatible LSPosed/libxposed environment. Enable only System UI scope and restart once. Device and firmware support varies; use the stock panel fallback where necessary. Disable the module and restart if unstable. This is a public beta, not a guarantee of compatibility or 120 FPS on every device.
+Requires Android 15+ and a compatible LSPosed/libxposed environment. Enable only System UI scope and restart once. Device and firmware support varies; use the stock panel fallback where necessary. Disable the module and restart if unstable. This is a public beta, not a guarantee of compatibility or 120 FPS on every device.
 
 Live screen samples are used in memory for glass effects; the module does not save or transmit frames. Report issues with device model, One UI version and relevant logs or a screen recording without private content.
 
@@ -31,3 +31,5 @@ Stability pass: audio readback, capture failure handling, stale callback checks,
 Optional native expanded-window hook: Samsung's separate VolumePanelExpandWindow is handed to the custom mixer on supported firmware. Unsupported expanded variants and locked/dual-audio panels retain stock behavior. No global interception of dialogs or hardware keys.
 
 Native expansion/dismissal lifecycle guard: stop custom window stabilization during OEM exit; cancel stale callbacks, avoid recursive dismissal in onStop. CI verifies the packaged APK signature and LSPosed metadata.
+
+Settings and onboarding translations: English, Russian and Arabic. Android 15 (API 35) minimum; Samsung SystemUI hook compatibility remains firmware-dependent. Keyguard state is authoritative for layout; screen sampling remains blocked while locked or when Samsung reports lock-screen state.

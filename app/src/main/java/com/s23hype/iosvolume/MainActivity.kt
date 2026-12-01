@@ -82,6 +82,7 @@ class MainActivity : Activity() {
     private var themeAnimator:ValueAnimator?=null
     private var entrancePlayed=false
     private var welcome:WelcomeFlow?=null
+    private fun tr(s:String)=UiText.tr(this,s)
     private fun dp(v:Int)=(v*resources.displayMetrics.density+.5f).toInt()
     private fun update(next:VolumeSettings,animate:Boolean=true){
         if(next==settings)return
@@ -121,7 +122,7 @@ class MainActivity : Activity() {
         val x=settings.landscapePositionX
         landscapeSide.select(if(x<.25f)0 else if(x>.75f)2 else 1,animate)
         if(landscapeX.progress!=(x*100).toInt())landscapeX.progress=(x*100).toInt()
-        landscapeXLabel.text="Horizontal position · ${(x*100).toInt()}%"
+        landscapeXLabel.text="${tr("Horizontal position")} · ${(x*100).toInt()}%"
         themeChoice.select(settings.theme,animate)
         sliderChoice.select(settings.sliderTheme,animate)
         backgroundChoice.select(settings.resolvedMixerTheme,animate)
@@ -130,17 +131,17 @@ class MainActivity : Activity() {
         strengthChoice.select(settings.glassStrength,animate)
         refractionSlider.progress=settings.refractionPercent
         val values=listOf(settings.reflectionPercent,settings.rimPercent,settings.depthPercent,settings.tintPercent)
-        val names=listOf("Reflection", "Rim brightness", "Shadow depth", "Tint strength")
+        val names=listOf("Reflection", "Rim brightness", "Shadow depth", "Tint strength").map{tr(it)}
         for(i in extraSliders.indices){extraSliders[i].progress=values[i];extraLabels[i].text="${names[i]}  ·  ${values[i]}%"}
         blurRadiusSlider.progress=settings.blurRadiusDp
-        refractionLabel.text="Refraction · ${settings.refractionPercent}%"
-        blurRadiusLabel.text="Blur radius · ${settings.blurRadiusDp} dp"
+        refractionLabel.text="${tr("Refraction")} · ${settings.refractionPercent}%"
+        blurRadiusLabel.text="${tr("Blur radius")} · ${settings.blurRadiusDp} dp"
         liquidBlur.isChecked=settings.liquidBlur
         glowChoice.select(settings.glowStyle,animate)
         glowSlider.progress=settings.glowIntensity
         glowSlider.isEnabled=settings.glowStyle!=0
         glowSlider.alpha=if(settings.glowStyle!=0)1f else .45f
-        glowLabel.text="Glow intensity · ${settings.glowIntensity}%"
+        glowLabel.text="${tr("Glow intensity")} · ${settings.glowIntensity}%"
         startup.select(if(settings.thinFirst)0 else 1,animate)
         barStyle.select(if(settings.horizontalBar)1 else 0,animate)
         motion.select(settings.motion,animate)
@@ -148,10 +149,10 @@ class MainActivity : Activity() {
         if(height.progress!=(y*100).toInt())height.progress=(y*100).toInt()
         cyan.isChecked=settings.cyan
         safeGlass.isChecked=settings.safeGlass
-        fillButton.text="Bar fill · ${colorLabel(settings.fillColor)}"
-        iconButton.text="Icons · ${if(settings.cyan)"Cyan" else colorLabel(settings.iconColor)}"
-        tintButton.text="Glass tint · ${colorLabel(settings.glassTint)}"
-        glowButton.text="Glow color · ${colorLabel(settings.customGlow)}"
+        fillButton.text="${tr("Bar fill")} · ${colorLabel(settings.fillColor)}"
+        iconButton.text="${tr("Icons")} · ${if(settings.cyan)tr("Cyan") else colorLabel(settings.iconColor)}"
+        tintButton.text="${tr("Glass tint")} · ${colorLabel(settings.glassTint)}"
+        glowButton.text="${tr("Glow color")} · ${colorLabel(settings.customGlow)}"
         appsEnabled.isChecked=settings.appVolume
         showTabs.isChecked=settings.showMixerTabs
         showSystem.isChecked=settings.showSystemVolume
@@ -160,12 +161,12 @@ class MainActivity : Activity() {
         lockscreenBar.isChecked=settings.lockscreenBar
         chooseApps.isEnabled=settings.appVolume
         chooseApps.alpha=if(settings.appVolume)1f else .45f
-        chooseApps.text="Choose apps · ${settings.appPackages.size}"
+        chooseApps.text="${tr("Choose apps")} · ${settings.appPackages.size}"
         preview.applySettings(settings,animate)
         opticsPreview.applySettings(settings.copy(thinFirst=false),animate)
         updating=false
     }
-    private fun colorLabel(color:Int):String=if(color==0)"Auto" else String.format(java.util.Locale.US,"#%06X",color and 0xffffff)
+    private fun colorLabel(color:Int):String=if(color==0)tr("Auto") else String.format(java.util.Locale.US,"#%06X",color and 0xffffff)
     private fun chooseColor(title:String,current:Int,defaultColor:Int,change:(Int)->Unit){
         val dialog=android.app.Dialog(this)
         val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(18),dp(20),dp(18));background=shape(0xff161c28.toInt(),28,0xff3d495b.toInt())}
@@ -178,7 +179,7 @@ class MainActivity : Activity() {
         layout.addView(sample,LinearLayout.LayoutParams(-1,dp(76)))
         val field=EditText(this).apply{isSingleLine=true;hint="#RRGGBB";setTextColor(Color.WHITE);setHintTextColor(0xff9caabf.toInt());setText(colorLabel(chosen));inputType=android.text.InputType.TYPE_CLASS_TEXT;setPadding(dp(13),0,dp(13),0);background=shape(0xff232c39.toInt(),14)}
         layout.addView(field,LinearLayout.LayoutParams(-1,dp(49)).apply{topMargin=dp(12)})
-        val names=listOf("Hue","Saturation","Brightness")
+        val names=listOf("Hue","Saturation","Brightness").map{tr(it)}
         val bars=ArrayList<SeekBar>()
         val labels=ArrayList<TextView>()
         fun redraw(fromField:Boolean=false){
@@ -218,7 +219,7 @@ class MainActivity : Activity() {
         actions.addView(action("Apply"){
             val raw=field.text.toString().trim().removePrefix("#")
             val valid=if(raw.length==6)runCatching{Color.parseColor("#"+raw)}.getOrNull()else null
-            if(valid==null)field.error="Enter six hex digits" else {change(valid);dialog.dismiss()}
+            if(valid==null)field.error=tr("Enter six hex digits") else {change(valid);dialog.dismiss()}
         }.apply{background=shape(0xff91b7ff.toInt(),16);setTextColor(0xff0d1b32.toInt())},LinearLayout.LayoutParams(0,dp(45),1f))
         layout.addView(actions,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
         val scroll=ScrollView(this).apply{isVerticalScrollBarEnabled=false;addView(layout)}
@@ -232,14 +233,14 @@ class MainActivity : Activity() {
         val apps=packageManager.queryIntentActivities(intent,0).distinctBy{it.activityInfo.packageName}
             .filter{it.activityInfo.packageName!=packageName}.sortedBy{it.loadLabel(packageManager).toString().lowercase()}
         val selected=settings.appPackages.toMutableSet()
-        android.app.AlertDialog.Builder(this).setTitle("Individual app volume")
+        android.app.AlertDialog.Builder(this).setTitle(tr("Individual app volume"))
             .setMultiChoiceItems(apps.map{it.loadLabel(packageManager).toString()}.toTypedArray(),BooleanArray(apps.size){apps[it].activityInfo.packageName in selected}){_,i,checked->
                 val pkg=apps[i].activityInfo.packageName
                 if(checked)selected.add(pkg)else selected.remove(pkg)
-            }.setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->update(settings.copy(appPackages=selected.toSet()))}.show()
+            }.setNegativeButton(tr("Cancel"),null).setPositiveButton(tr("Save")){_,_->update(settings.copy(appPackages=selected.toSet()))}.show()
     }
     private fun text(label:String,size:Float,color:Int=Color.WHITE,medium:Boolean=false)=TextView(this).apply{
-        text=label;textSize=size;setTextColor(color);includeFontPadding=false;gravity=Gravity.START or Gravity.CENTER_VERTICAL
+        text=tr(label);textSize=size;setTextColor(color);includeFontPadding=false;gravity=Gravity.START or Gravity.CENTER_VERTICAL
         setLineSpacing(dp(2).toFloat(),1f)
         typeface=Typeface.create(if(medium)"sans-serif-medium" else "sans-serif",Typeface.NORMAL)
     }
@@ -261,7 +262,7 @@ class MainActivity : Activity() {
         val line=LinearLayout(this).apply{
             orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(15),dp(13),dp(15),dp(13))
             background=RippleDrawable(ColorStateList.valueOf(0x24ffffff),shape(0xff171b25.toInt(),22,0xff292f3b.toInt()),null)
-            isClickable=true;isFocusable=true;contentDescription="$title, $subtitle"
+            isClickable=true;isFocusable=true;contentDescription="${tr(title)}, ${tr(subtitle)}"
             setOnClickListener{performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);showPage(page,true)}
             setOnTouchListener{v,event->when(event.actionMasked){
                 MotionEvent.ACTION_DOWN->v.animate().scaleX(.975f).scaleY(.975f).setDuration(100).start()
@@ -279,7 +280,7 @@ class MainActivity : Activity() {
         val previous=currentPage
         currentPage=page.coerceIn(0,pageNames.lastIndex)
         val token=++pageSerial
-        pageTitle.text=if(currentPage==0)"iOSVolume" else pageNames[currentPage]
+        pageTitle.text=if(currentPage==0)"iOSVolume" else tr(pageNames[currentPage])
         backButton.visibility=if(currentPage==0)View.INVISIBLE else View.VISIBLE
         hero.visibility=if(currentPage==0)View.VISIBLE else View.GONE
         menu.visibility=if(currentPage==0)View.VISIBLE else View.GONE
@@ -307,7 +308,7 @@ class MainActivity : Activity() {
         }
     }
     private fun action(label:String,onClick:()->Unit)=Button(this).apply{
-        text=label;isAllCaps=false;textSize=14f;setTextColor(Color.WHITE);includeFontPadding=false;gravity=Gravity.CENTER;maxLines=2
+        text=tr(label);isAllCaps=false;textSize=14f;setTextColor(Color.WHITE);includeFontPadding=false;gravity=Gravity.CENTER;maxLines=2
         setAutoSizeTextTypeUniformWithConfiguration(11,14,1,android.util.TypedValue.COMPLEX_UNIT_SP)
         minHeight=0;minimumHeight=0;setPadding(dp(14),0,dp(14),0)
         val bg=shape(0xff242b38.toInt(),16,0xff384151.toInt())
@@ -340,7 +341,7 @@ class MainActivity : Activity() {
             insets
         }
         val toolbar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(18),dp(6),dp(18),dp(8));background=shape(0xff10151e.toInt(),0)}
-        backButton=MenuChevron(this,true).apply{contentDescription="Back to menu";isClickable=true;isFocusable=true;background=RippleDrawable(ColorStateList.valueOf(0x35ffffff),shape(0xff222a37.toInt(),15),null);setOnClickListener{showPage(0,true)}}
+        backButton=MenuChevron(this,true).apply{contentDescription=tr("Back to menu");isClickable=true;isFocusable=true;background=RippleDrawable(ColorStateList.valueOf(0x35ffffff),shape(0xff222a37.toInt(),15),null);setOnClickListener{showPage(0,true)}}
         toolbar.addView(backButton,LinearLayout.LayoutParams(dp(44),dp(44)))
         pageTitle=text("iOSVolume",23f,Color.WHITE,true).apply{gravity=Gravity.CENTER;letterSpacing=-.025f;isSingleLine=true;ellipsize=android.text.TextUtils.TruncateAt.END;setPadding(dp(8),0,dp(8),0);setAutoSizeTextTypeUniformWithConfiguration(14,23,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
         toolbar.addView(pageTitle,LinearLayout.LayoutParams(0,dp(50),1f))
@@ -349,7 +350,7 @@ class MainActivity : Activity() {
         val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(12),dp(12),dp(12),dp(17));background=shape(0xff151b27.toInt(),28,0xff2a3547.toInt())}
         header.addView(DepthEmblem(this,0),LinearLayout.LayoutParams(-1,dp(108)))
         header.addView(text("Make it yours",29f,Color.WHITE,true).apply{gravity=Gravity.CENTER;letterSpacing=-.035f})
-        header.addView(text("Public Beta 0.9.12  ·  s23_hype",12f,0xffa4b3cc.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
+        header.addView(text("${tr("Public Beta")} 0.9.13  ·  s23_hype",12f,0xffa4b3cc.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
         body.addView(header,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         hero=header
         menu=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -364,7 +365,7 @@ class MainActivity : Activity() {
         sliderChoice=GlassChoice(this,listOf("Frosted","Live Blur","Liquid Glass")){update(settings.copy(volumeTheme=it))}
         volumeAppearance.addView(sliderChoice,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(8)})
         volumeAppearance.addView(text("System & Apps mixer (all sliders)",13f,0xffc7d1df.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14)})
-        matchMixer=Switch(this).apply{text="Match volume bar material";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(matchMixer=checked))}}
+        matchMixer=Switch(this).apply{text=tr("Match volume bar material");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(matchMixer=checked))}}
         volumeAppearance.addView(matchMixer,LinearLayout.LayoutParams(-1,dp(48)))
         backgroundChoice=GlassChoice(this,listOf("Frosted","Live Blur","Liquid Glass")){update(settings.copy(mixerTheme=it,matchMixer=false))}
         volumeAppearance.addView(backgroundChoice,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(8)})
@@ -378,7 +379,7 @@ class MainActivity : Activity() {
         refractionLabel=text("Refraction",13f,0xffc7d1df.toInt())
         optics.addView(refractionLabel)
         fun tuningSlider(maximum:Int,description:String,change:(Int)->Unit)=GlassSeekBar(this).apply{
-            max=maximum;contentDescription=description
+            max=maximum;contentDescription=tr(description)
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
                 override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser && !updating)change(progress)}
                 override fun onStartTrackingTouch(bar:SeekBar?){}
@@ -388,7 +389,7 @@ class MainActivity : Activity() {
         refractionSlider=tuningSlider(200,"Liquid Glass refraction"){update(settings.copy(refractionPercent=it),false)}
         optics.addView(refractionSlider,LinearLayout.LayoutParams(-1,dp(44)))
         liquidBlur=Switch(this).apply{
-            text="Blur behind Liquid Glass";setTextColor(Color.WHITE)
+            text=tr("Blur behind Liquid Glass");setTextColor(Color.WHITE)
             setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(liquidBlur=checked))}
         }
         optics.addView(liquidBlur,LinearLayout.LayoutParams(-1,dp(48)))
@@ -411,7 +412,7 @@ class MainActivity : Activity() {
         glowButton=action("Glow color"){chooseColor("Edge glow color",settings.customGlow,0){update(settings.copy(customGlow=it,glowStyle=if(settings.glowStyle==0 && it!=0)1 else settings.glowStyle))}}
         listOf(fillButton,iconButton,tintButton,glowButton).forEach{colors.addView(it,LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(5)})}
         colors.addView(action("Reset colors"){update(settings.copy(fillColor=VolumePalette.defaultFill,iconColor=0,glassTint=0,customGlow=0,cyan=false))},LinearLayout.LayoutParams(-1,dp(44)))
-        safeGlass=Switch(this).apply{text="Glass compatibility mode";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(safeGlass=checked))}}
+        safeGlass=Switch(this).apply{text=tr("Glass compatibility mode");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(safeGlass=checked))}}
         optics.addView(safeGlass,LinearLayout.LayoutParams(-1,dp(48)))
         optics.addView(text("Use a simpler blurred glass renderer if optical effects are broken on your device.",12f,0xffaab7ca.toInt()))
         val lighting=section("Edge glow")
@@ -434,7 +435,7 @@ class MainActivity : Activity() {
         landscapeXLabel=text("Horizontal position",13f,0xffc7d1df.toInt())
         position.addView(landscapeXLabel,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         landscapeX=GlassSeekBar(this).apply{
-            max=100;contentDescription="Landscape horizontal position"
+            max=100;contentDescription=tr("Landscape horizontal position")
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
                 override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser&&!updating)update(settings.copy(landscapeX=progress/100f),false)}
                 override fun onStartTrackingTouch(bar:SeekBar?){}
@@ -444,7 +445,7 @@ class MainActivity : Activity() {
         position.addView(landscapeX,LinearLayout.LayoutParams(-1,dp(40)))
         position.addView(text("Vertical position",13f,0xffc7d1df.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
         height=GlassSeekBar(this).apply{
-            max=100;contentDescription="Vertical position"
+            max=100;contentDescription=tr("Vertical position")
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
                 override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser&&!updating)update(if(settings.horizontalBar)settings.copy(landscapeY=progress/100f)else settings.copy(height=progress/100f),false)}
                 override fun onStartTrackingTouch(bar:SeekBar?){}
@@ -460,11 +461,11 @@ class MainActivity : Activity() {
         startup=GlassChoice(this,listOf("Thin first","Full first")){update(settings.copy(thinFirst=it==0))}
         behavior.addView(startup,LinearLayout.LayoutParams(-1,dp(45)))
         cyan=Switch(this).apply{
-            text="Cyan icons (all volume controls)";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(cyan=checked))}
+            text=tr("Cyan icons (all volume controls)");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(cyan=checked))}
         }
         behavior.addView(cyan,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(5)})
         mediaDuringCalls=Switch(this).apply{
-            text="Media volume during calls";setTextColor(Color.WHITE)
+            text=tr("Media volume during calls");setTextColor(Color.WHITE)
             setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(mediaDuringCalls=checked))}
         }
         behavior.addView(mediaDuringCalls,LinearLayout.LayoutParams(-1,dp(52)))
@@ -474,23 +475,24 @@ class MainActivity : Activity() {
         motion=GlassChoice(this,listOf("Classic","Wave","Particles")){update(settings.copy(motion=it));preview.playDemo()}
         animations.addView(motion,LinearLayout.LayoutParams(-1,dp(48)))
         val visibility=section("Mixer controls")
-        lockscreenBar=Switch(this).apply{text="Custom bar on lock screen";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(lockscreenBar=checked))}}
+        lockscreenBar=Switch(this).apply{text=tr("Custom bar on lock screen");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(lockscreenBar=checked))}}
         visibility.addView(lockscreenBar,LinearLayout.LayoutParams(-1,dp(52)))
         visibility.addView(text("Uses the existing Samsung volume window. Live screen sampling and the expanded mixer stay off while locked.",12f,0xffaab7ca.toInt()))
-        showTabs=Switch(this).apply{text="System / Apps tabs";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showMixerTabs=checked))}}
-        showSystem=Switch(this).apply{text="Horizontal System volume";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSystemVolume=checked))}}
-        showModes=Switch(this).apply{text="Sound / Vibrate / Silent";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSoundModes=checked))}}
+        showTabs=Switch(this).apply{text=tr("System / Apps tabs");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showMixerTabs=checked))}}
+        showSystem=Switch(this).apply{text=tr("Horizontal System volume");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSystemVolume=checked))}}
+        showModes=Switch(this).apply{text=tr("Sound / Vibrate / Silent");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSoundModes=checked))}}
         listOf(showTabs,showSystem,showModes).forEach{visibility.addView(it,LinearLayout.LayoutParams(-1,dp(49)))}
         visibility.addView(text("System volume stays horizontal below the capsules. Hidden controls reduce the panel size.",12f,0xffaab7ca.toInt()))
         val apps=section("Individual app volume")
         appsEnabled=Switch(this).apply{
-            text="Enable app volume";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(appVolume=checked))}
+            text=tr("Enable app volume");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(appVolume=checked))}
         }
         apps.addView(appsEnabled,LinearLayout.LayoutParams(-1,dp(48)))
         chooseApps=action("Choose apps"){pickApps()}
         apps.addView(chooseApps,LinearLayout.LayoutParams(-1,dp(44)))
         val about=section("About")
-        about.addView(text("0.9.12 · Public Beta",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        about.addView(action("Language"){UiText.choose(this)},LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(8)})
+        about.addView(text("0.9.13 · ${tr("Public Beta")}",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
         about.addView(action("Public Beta information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.reviewBeta()},LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
         about.addView(action("Telegram · @s23_hype"){WelcomeFlow.openChannel(this)},LinearLayout.LayoutParams(-1,dp(46)))
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
@@ -531,13 +533,13 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState:Bundle){outState.putInt("menu_page",currentPage);super.onSaveInstanceState(outState)}
     private fun showLicenses(){
         val credits=runCatching{assets.open("licenses/credits.txt").bufferedReader().use{it.readText()}}.getOrDefault("See the source repository for licenses.")
-        android.app.AlertDialog.Builder(this).setTitle("Open source licenses").setMessage(credits).setPositiveButton("Close",null)
+        android.app.AlertDialog.Builder(this).setTitle(tr("Open source licenses")).setMessage(credits).setPositiveButton(tr("Close"),null)
             .setNeutralButton("GPLv3"){_,_->licenseText("GPLv3","licenses/gpl-3.0.txt")}
-            .setNegativeButton("Apache 2.0"){_,_->licenseText("Apache 2.0","licenses/android_liquid_glass_apache.txt")}.show()
+            .setNegativeButton(tr("Apache 2.0")){_,_->licenseText("Apache 2.0","licenses/android_liquid_glass_apache.txt")}.show()
     }
     private fun licenseText(title:String,path:String){
         val content=runCatching{assets.open(path).bufferedReader().use{it.readText()}}.getOrDefault("See the source repository.")
-        android.app.AlertDialog.Builder(this).setTitle(title).setMessage(content).setPositiveButton("Close",null).show()
+        android.app.AlertDialog.Builder(this).setTitle(title).setMessage(content).setPositiveButton(tr("Close"),null).show()
     }
     override fun onResume(){super.onResume();if(::atmosphere.isInitialized)atmosphere.resumeMotion()}
     override fun onPause(){flushSettings();if(::atmosphere.isInitialized)atmosphere.pauseMotion();if(::preview.isInitialized)preview.stopDemo();if(::opticsPreview.isInitialized)opticsPreview.stopDemo();super.onPause()}
@@ -555,7 +557,7 @@ private class MenuChevron(context:Context,private val back:Boolean):View(context
     private val path=Path()
     override fun onDraw(canvas:Canvas){
         val d=resources.displayMetrics.density
-        val x=width*.5f;val y=height*.5f;val sign=if(back)-1f else 1f
+        val x=width*.5f;val y=height*.5f;val sign=(if(back)-1f else 1f)*(if(layoutDirection==View.LAYOUT_DIRECTION_RTL)-1f else 1f)
         p.strokeWidth=2.2f*d;path.reset();path.moveTo(x-sign*3.5f*d,y-6f*d);path.lineTo(x+sign*2.5f*d,y);path.lineTo(x-sign*3.5f*d,y+6f*d);canvas.drawPath(path,p)
     }
 }
@@ -575,7 +577,7 @@ private class GlassChoice(context:Context,labels:List<String>,private val change
         orientation=HORIZONTAL;setWillNotDraw(false);setPadding((4*d).toInt(),(4*d).toInt(),(4*d).toInt(),(4*d).toInt())
         labels.forEachIndexed{i,label->
             val button=TextView(context).apply{
-                text=label;textSize=13f;gravity=Gravity.CENTER;setTextColor(Color.WHITE);includeFontPadding=false;maxLines=2;setPadding((3*d).toInt(),0,(3*d).toInt(),0);setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                text=UiText.tr(context,label);textSize=13f;gravity=Gravity.CENTER;setTextColor(Color.WHITE);includeFontPadding=false;maxLines=2;setPadding((3*d).toInt(),0,(3*d).toInt(),0);setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP)
                 typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
                 isClickable=true;isFocusable=true
                 setOnClickListener{performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);changed(i)}
@@ -600,7 +602,7 @@ private class GlassChoice(context:Context,labels:List<String>,private val change
         val radius=17*d
         p.color=0xff121720.toInt();c.drawRoundRect(0f,0f,width.toFloat(),height.toFloat(),radius,radius,p)
         val w=(width-paddingLeft-paddingRight).toFloat()/childCount.coerceAtLeast(1)
-        val x=paddingLeft+w*position
+        val x=paddingLeft+w*(if(layoutDirection==View.LAYOUT_DIRECTION_RTL)childCount-1-position else position)
         selectedRect.set(x,paddingTop.toFloat(),x+w,height-paddingBottom.toFloat())
         if(material.toInt()!=2 || !lens.draw(c,p,selectedRect,13*d,source?.invoke(),255,0x353c536d)){
             p.color=0xff354662.toInt()
