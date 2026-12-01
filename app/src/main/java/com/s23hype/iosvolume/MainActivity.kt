@@ -82,8 +82,8 @@ class MainActivity : Activity() {
         backgroundChoice.select(settings.mixerTheme,animate)
         strengthChoice.select(settings.glassStrength,animate)
         startup.select(if(settings.thinFirst)0 else 1,animate)
-        barStyle.select(if(settings.verticalBar)1 else 0,animate)
-        startup.alpha=if(settings.verticalBar).45f else 1f
+        barStyle.select(if(settings.horizontalBar)1 else 0,animate)
+        startup.alpha=if(settings.horizontalBar).45f else 1f
         motion.select(settings.motion,animate)
         if(height.progress!=(settings.height*100).toInt())height.progress=(settings.height*100).toInt()
         cyan.isChecked=settings.cyan
@@ -194,10 +194,10 @@ class MainActivity : Activity() {
         position.addView(height,LinearLayout.LayoutParams(-1,dp(40)))
         val behavior=section("Volume behavior")
         behavior.addView(text("Volume bar style",13f,0xffc7d1df.toInt()))
-        barStyle=GlassChoice(this,listOf("Adaptive capsule","Vertical bar")){update(settings.copy(verticalBar=it==1))}
+        barStyle=GlassChoice(this,listOf("Adaptive capsule","Horizontal bar")){update(settings.copy(horizontalBar=it==1))}
         behavior.addView(barStyle,LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
-        behavior.addView(text("Vertical bar stays full while adjusting. Thin / Full first applies only to Adaptive capsule.",12f,0xffaab7ca.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
-        startup=GlassChoice(this,listOf("Thin first","Full first")){if(!settings.verticalBar)update(settings.copy(thinFirst=it==0)) else startup.select(if(settings.thinFirst)0 else 1,false)}
+        behavior.addView(text("Horizontal bar uses a matching stacked mixer. Swipe left to raise volume. Thin / Full first applies only to Adaptive capsule.",12f,0xffaab7ca.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
+        startup=GlassChoice(this,listOf("Thin first","Full first")){if(!settings.horizontalBar)update(settings.copy(thinFirst=it==0)) else startup.select(if(settings.thinFirst)0 else 1,false)}
         behavior.addView(startup,LinearLayout.LayoutParams(-1,dp(45)))
         cyan=Switch(this).apply{
             text="Cyan speaker icon";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(cyan=checked))}
@@ -398,10 +398,10 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
     private var previousTime=0L
     init{liquid.reset(level);contentDescription="Volume position preview. Drag to reposition."}
     fun applySettings(next:VolumeSettings,animate:Boolean){
-        val changedPosition=next.right!=settings.right || next.height!=settings.height || next.thinFirst!=settings.thinFirst || next.verticalBar!=settings.verticalBar
+        val changedPosition=next.right!=settings.right || next.height!=settings.height || next.thinFirst!=settings.thinFirst || next.horizontalBar!=settings.horizontalBar
         settings=next
         val targetSide=if(next.right)1f else 0f
-        val targetExpansion=if(next.thinFirst && !next.verticalBar)0f else 1f
+        val targetExpansion=if(next.thinFirst && !next.horizontalBar)0f else 1f
         if(!animate){
             positionAnimator?.cancel();stopDemo();side=targetSide;vertical=next.height;expansion=targetExpansion;invalidate();return
         }
@@ -415,7 +415,7 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
         }
         invalidate()
     }
-    fun stopDemo(){demoAnimator?.cancel();demoAnimator=null;stretch=0f;level=.55f;expansion=if(settings.thinFirst && !settings.verticalBar)0f else 1f;liquid.reset(level);invalidate()}
+    fun stopDemo(){demoAnimator?.cancel();demoAnimator=null;stretch=0f;level=.55f;expansion=if(settings.thinFirst && !settings.horizontalBar)0f else 1f;liquid.reset(level);invalidate()}
     fun playDemo(){
         positionAnimator?.cancel();stopDemo();previousTime=0L
         demoAnimator=ValueAnimator.ofFloat(0f,1f).apply{
@@ -423,7 +423,7 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
             addUpdateListener{
                 val t=it.animatedValue as Float
                 fun smooth(x:Float):Float{val z=x.coerceIn(0f,1f);return z*z*(3f-2f*z)}
-                expansion=if(settings.verticalBar)1f else when{t<.14f->smooth(t/.14f);t<.48f->1f;t<.64f->1f-smooth((t-.48f)/.16f);t<.86f->0f;else->smooth((t-.86f)/.14f)*(if(settings.thinFirst)0f else 1f)}
+                expansion=if(settings.horizontalBar)1f else when{t<.14f->smooth(t/.14f);t<.48f->1f;t<.64f->1f-smooth((t-.48f)/.16f);t<.86f->0f;else->smooth((t-.86f)/.14f)*(if(settings.thinFirst)0f else 1f)}
                 level=when{t<.18f->.55f;t<.38f->.55f+.40f*smooth((t-.18f)/.20f);t<.56f->.95f;t<.78f->.95f-.64f*smooth((t-.56f)/.22f);else->.31f+.24f*smooth((t-.78f)/.22f)}
                 stretch=.7f*sin(t*4f*PI.toFloat())*sin(t*PI.toFloat())
                 val now=System.nanoTime();val dt=if(previousTime==0L)1f/60f else ((now-previousTime)/1e9f).coerceIn(.004f,.06f)
@@ -440,12 +440,22 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
         if(wallpaper==null)wallpaper=LinearGradient(phone.left,phone.top,phone.right,phone.bottom,intArrayOf(0xff25395b.toInt(),0xff746580.toInt(),0xff284f5c.toInt()),null,Shader.TileMode.CLAMP)
         p.shader=wallpaper;p.alpha=255;c.drawRoundRect(phone,radius,radius,p);p.shader=null
         p.style=Paint.Style.STROKE;p.strokeWidth=resources.displayMetrics.density;p.color=0x45ffffff;c.drawRoundRect(phone,radius,radius,p);p.style=Paint.Style.FILL
-        val barW=if(settings.verticalBar)w*.109f else w*(.027f+.132f*expansion)*(1f-.10f*abs(stretch))
-        val barH=if(settings.verticalBar)h*.277f else h*(.25f+.04f*abs(stretch))
+        val barW=if(settings.horizontalBar)w*.46f else w*(.027f+.132f*expansion)*(1f-.10f*abs(stretch))
+        val barH=if(settings.horizontalBar)w*.155f else h*(.25f+.04f*abs(stretch))
         val left=phone.left+w*.035f;val right=phone.right-barW-w*.035f
         val x=left+(right-left)*side
         val top=phone.top+h*.065f+(h*.83f-barH)*vertical
         capsule.set(x,top,x+barW,top+barH)
+        if(settings.horizontalBar){
+            val rad=barH/2f
+            if(settings.sliderTheme!=2 || !materialLens.draw(c,p,capsule,rad,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1)) GlassMaterial.surface(c,p,capsule,rad,null,settings.sliderTheme,255,1f)
+            GlassMaterial.edge(c,p,capsule,rad,settings.sliderTheme,255,resources.displayMetrics.density)
+            clip.reset();clip.addRoundRect(capsule,rad,rad,Path.Direction.CW)
+            val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawRect(capsule.right-barW*level,capsule.top,capsule.right,capsule.bottom,p)
+            val iconColor=if(settings.cyan)0xff00bed7.toInt()else if(level*barW>barH*.5f)0xff777777.toInt() else Color.WHITE
+            speaker.draw(c,capsule.right-barH*.54f,capsule.centerY(),barH/58f*.84f,level,iconColor)
+            c.restoreToCount(save);return
+        }
         if(settings.sliderTheme!=2 || !materialLens.draw(c,p,capsule,barW/2,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1))
             GlassMaterial.surface(c,p,capsule,barW/2,null,settings.sliderTheme,255,expansion)
         GlassMaterial.edge(c,p,capsule,barW/2,settings.sliderTheme,255,resources.displayMetrics.density)
@@ -454,7 +464,7 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
         liquid.particles(c,capsule,level,settings.motion,1f);c.restoreToCount(save)
         if(expansion>.35f){
             val color=if(settings.cyan)0xff00bed7.toInt()else 0xff777777.toInt()
-            speaker.draw(c,capsule.centerX(),capsule.bottom-barH*.19f,barW/(if(settings.verticalBar)40f else 58f)*(if(settings.verticalBar).68f else .90f),level,color)
+            speaker.draw(c,capsule.centerX(),capsule.bottom-barH*.19f,barW/(if(settings.horizontalBar)40f else 58f)*(if(settings.horizontalBar).68f else .90f),level,color)
         }
     }
     override fun onTouchEvent(e:MotionEvent):Boolean{

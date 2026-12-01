@@ -408,7 +408,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             haveCachedSettings=true
             main.post {
                 if (closed || id != settingsSerial) return@post
-                val applied=if(mixer!=null) next.copy(right=settings.right,height=settings.height) else next
+                // Geometry style is fixed for one transient HUD; the next key uses the new style.
+                val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar)else next
+                val applied=if(mixer!=null) sessionStyle.copy(right=settings.right,height=settings.height) else sessionStyle
                 val moved = applied.right != settings.right || applied.height != settings.height
                 settings = applied;settingsLoaded=true
                 if (installed) {
@@ -655,7 +657,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val oldXY=IntArray(2);old.getLocationOnScreen(oldXY)
             mixer=view; mixerClosing=false; ignoreOpeningTouch=fromTouch
             val target=planned()
-            if(source.isEmpty) source.set(old.restingShape(volume(),px(100f)))
+            if(source.isEmpty) source.set(old.restingShape(volume(),planned(true).width()))
             val actual=IntArray(2);root.getLocationOnScreen(actual)
             source.offset((oldXY[0]-(if(stableSurface)actual[0]else target.left)).toFloat(),(oldXY[1]-(if(stableSurface)actual[1]else target.top)).toFloat())
             view.setOrigin(source,old.displayedLevel())
@@ -930,6 +932,15 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun planned(forceCapsule:Boolean=false): Rect {
         val bounds = safeBounds()
+        if(settings.horizontalBar){
+            val sw=px(196f).coerceAtMost(bounds.width());val sh=px(80f).coerceAtMost(bounds.height())
+            val mw=px(280f).coerceAtMost(bounds.width());val mh=px(420f).coerceAtMost(bounds.height())
+            val top=bounds.top+((bounds.height()-mh).coerceAtLeast(0)*settings.height).toInt()
+            val small=forceCapsule || (!stableSurface && (mixer==null || restoringCapsule))
+            val w=if(small)sw else mw;val h=if(small)sh else mh
+            val left=if(settings.right)bounds.right-w else bounds.left
+            return Rect(left,top,left+w,top+h)
+        }
         val minY = px(36f).coerceAtMost((bounds.height()-px(230f)).coerceAtLeast(0))
         val maxY = (bounds.height()-px(230f)-px(24f)).coerceAtLeast(minY)
         val top = bounds.top + (minY+(maxY-minY)*settings.height).toInt()
@@ -1132,8 +1143,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val v = capsule ?: return
         val visible = Rect()
         if (!dialog.isShowing || !mediaOnly() || !v.isShown || !v.getGlobalVisibleRect(visible)
-            || visible.width() < px(65f) || visible.height() < px(190f)
-            || root.alpha < .12f || root.width < px(76f) || root.height < px(205f)) return
+            || (if(settings.horizontalBar)visible.width()<px(180f) || visible.height()<px(72f) else visible.width()<px(65f) || visible.height()<px(190f))
+            || root.alpha < .12f || (if(settings.horizontalBar)root.width<px(180f) || root.height<px(72f) else root.width<px(76f) || root.height<px(205f))) return
         // If Samsung moved or resized the dialog again, abort instead of hiding its UI.
         val screen = IntArray(2); root.getLocationOnScreen(screen)
         // Samsung's native entrance translation can be large. Validate the

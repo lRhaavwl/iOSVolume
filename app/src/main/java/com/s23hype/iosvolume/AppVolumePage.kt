@@ -173,11 +173,14 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
             if(moving && visible)host.postOnAnimation(this)else running=false
         }
     }
+    var horizontalLayout=false
+    private val horizontalFill=Path()
     private fun layout(box:RectF){
         val l=box.left+dp(12f);val r=box.right-dp(12f)
         val top=box.top+dp(64f);val bottom=box.bottom-dp(65f)
         val gap=dp(8f);val w=(r-l-gap*3)/4f
-        for(i in 0..3){val x=l+(if(right)3-i else i)*(w+gap);slots[i].set(x,top,x+w,bottom)}
+        if(horizontalLayout){val y0=box.top+dp(46f);val h=((box.bottom-dp(46f)-y0-gap*3)/4f).coerceAtLeast(dp(1f));for(i in 0..3){val y=y0+i*(h+gap);slots[i].set(l,y,r,y+h)}}
+        else for(i in 0..3){val x=l+(if(right)3-i else i)*(w+gap);slots[i].set(x,top,x+w,bottom)}
         previous.set(l,box.bottom-dp(39f),l+dp(48f),box.bottom-dp(5f))
         next.set(r-dp(48f),previous.top,r,previous.bottom)
     }
@@ -199,22 +202,32 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
             val elastic=row.stretch.coerceIn(-1.1f,1.1f)
             rect.set(slot)
             rect.offset((if(right)1f else -1f)*dp(8f)*(1f-appear),dp(6f)*(1f-appear))
-            rect.top-=dp(9f)*max(elastic,0f);rect.bottom+=dp(8f)*max(-elastic,0f)
+            if(horizontalLayout){rect.left-=dp(4f)*max(elastic,0f);rect.right+=dp(4f)*max(-elastic,0f)}else{rect.top-=dp(9f)*max(elastic,0f);rect.bottom+=dp(8f)*max(-elastic,0f)}
             rect.inset(dp(1.4f)*abs(elastic),0f)
-            val rad=rect.width()/2
+            val rad=min(rect.width(),rect.height())/2
             val save=c.save();clip.reset();clip.addRoundRect(rect,rad,rad,Path.Direction.CW);c.clipPath(clip)
-            val fill=row.liquid.make(rect,row.level,motion)
+            val fill=if(horizontalLayout){horizontalFill.reset();if(row.level>0f)horizontalFill.addRect(rect.right-rect.width()*row.level.coerceIn(0f,1f),rect.top,rect.right,rect.bottom,Path.Direction.CW);horizontalFill}else row.liquid.make(rect,row.level,motion)
             if(row.level<.999f){
                 val empty=c.save();c.clipOutPath(fill)
                 if(drawOpticalTrack?.invoke(c,p,rect,rad,rowAlpha,i)!=true)
                     GlassMaterial.track(c,p,rect,rad,materialTheme,rowAlpha,host.resources.displayMetrics.density)
                 c.restoreToCount(empty)
             }
-            p.color=Color.argb(rowAlpha,250,250,248);c.drawPath(fill,p);row.liquid.particles(c,rect,row.level,motion,appear)
-            val size=min(dp(30f),rect.width()*.58f);val cy=rect.bottom-rect.width()*.48f
-            iconRect.set(rect.centerX()-size/2,cy-size/2,rect.centerX()+size/2,cy+size/2)
+            p.color=Color.argb(rowAlpha,250,250,248);c.drawPath(fill,p);if(!horizontalLayout)row.liquid.particles(c,rect,row.level,motion,appear)
+            val size=min(dp(30f),min(rect.width(),rect.height())*.58f);val cy=if(horizontalLayout)rect.centerY() else rect.bottom-rect.width()*.48f
+            val cx=if(horizontalLayout)rect.right-rect.height()*.55f else rect.centerX()
+            iconRect.set(cx-size/2,cy-size/2,cx+size/2,cy+size/2)
             p.color=Color.WHITE;p.alpha=rowAlpha;c.drawBitmap(row.item.icon,null,iconRect,p);c.restoreToCount(save)
             GlassMaterial.edge(c,p,rect,rad,materialTheme,rowAlpha,host.resources.displayMetrics.density)
+            if(horizontalLayout){
+                text.textAlign=Paint.Align.LEFT;text.textSize=dp(12f).coerceAtMost(rect.height()*.4f)
+                val label=android.text.TextUtils.ellipsize(row.item.name+" · "+(row.target*100).roundToInt()+"%",android.text.TextPaint(text),(rect.width()-rect.height()-dp(14f)).coerceAtLeast(0f),android.text.TextUtils.TruncateAt.END)
+                val x=rect.left+dp(12f);val y=rect.centerY()-(text.ascent()+text.descent())/2f
+                val saved=c.save();clip.reset();clip.addRoundRect(rect,rad,rad,Path.Direction.CW);c.clipPath(clip)
+                val dark=c.save();c.clipPath(fill);text.color=Color.argb(rowAlpha,65,65,72);c.drawText(label.toString(),x,y,text);c.restoreToCount(dark)
+                val light=c.save();c.clipOutPath(fill);text.color=Color.argb(rowAlpha,245,245,250);c.drawText(label.toString(),x,y,text);c.restoreToCount(light);c.restoreToCount(saved)
+                text.textAlign=Paint.Align.CENTER;continue
+            }
             text.textSize=dp(11f);text.color=Color.argb(rowAlpha,250,250,250);c.drawText("${(row.target*100).roundToInt()}%",slot.centerX(),slot.top-dp(10f),text)
             text.textSize=dp(10f)
             val label=android.text.TextUtils.ellipsize(row.item.name,android.text.TextPaint(text),slot.width(),android.text.TextUtils.TruncateAt.END)
@@ -228,9 +241,9 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
         if(page>0){val x=previous.centerX();val y=previous.centerY();c.drawLine(x+dp(3f),y-dp(5f),x-dp(2f),y,p);c.drawLine(x-dp(2f),y,x+dp(3f),y+dp(5f),p)}
         if((page+1)*4<rows.size){val x=next.centerX();val y=next.centerY();c.drawLine(x-dp(3f),y-dp(5f),x+dp(2f),y,p);c.drawLine(x+dp(2f),y,x-dp(3f),y+dp(5f),p)}
     }
-    private fun adjust(row:Row,y:Float){
+    private fun adjust(row:Row,x:Float,y:Float){
         val slot=slots[rows.indexOf(row)%4]
-        val raw=(slot.bottom-y)/slot.height().coerceAtLeast(1f)
+        val raw=if(horizontalLayout)(slot.right-x)/slot.width().coerceAtLeast(1f) else (slot.bottom-y)/slot.height().coerceAtLeast(1f)
         val value=(raw.coerceIn(0f,1f)*100).roundToInt()
         row.stretchTarget=when{raw>1f->((raw-1f)*4f).coerceAtMost(1f);raw<0f->(raw*4f).coerceAtLeast(-1f);else->((value/100f-row.target)*5f).coerceIn(-1f,1f)}
         row.stretchUntil=SystemClock.uptimeMillis()+115L
@@ -243,9 +256,9 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
                 downButton=when{previous.contains(e.x,e.y)->-1;next.contains(e.x,e.y)->1;else->0}
                 val i=slots.indexOfFirst{it.contains(e.x,e.y)}
                 drag=if(i>=0)rows.getOrNull(page*4+i)else null
-                drag?.let{adjust(it,e.y)}
+                drag?.let{adjust(it,e.x,e.y)}
             }
-            MotionEvent.ACTION_MOVE->drag?.let{adjust(it,e.y)}
+            MotionEvent.ACTION_MOVE->drag?.let{adjust(it,e.x,e.y)}
             MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{
                 if(e.actionMasked==MotionEvent.ACTION_UP && drag==null){
                     if(downButton<0 && previous.contains(e.x,e.y))page=(page-1).coerceAtLeast(0)
