@@ -691,7 +691,7 @@ internal class GlassMixerView(
     private fun adjust(x:Float,y:Float) {
         if(active !in streams.indices || !visibleStream(active))return
         val i=active; val tr=tracks[i]
-        if(tr.width()<=0f)return
+        if(tr.width()<=0f || tr.height()<=0f)return
         val raw=if(horizontalBar)(x-tr.left)/tr.width().coerceAtLeast(1f) else if(i!=4) (tr.bottom-y)/tr.height().coerceAtLeast(1f) else (x-tr.left)/tr.width()
         val fraction=raw.coerceIn(0f,1f)
         val delta=if(lastTouchFraction.isNaN())fraction-levels[i] else fraction-lastTouchFraction
@@ -704,14 +704,16 @@ internal class GlassMixerView(
         try {
             if((levels[i]*maxima[i]).roundToInt()!=value) audio.setStreamVolume(streams[i],value,0)
             levels[i]=audio.getStreamVolume(streams[i]).toFloat()/maxima[i]
-        } catch(e:Throwable) { android.util.Log.w("iOSVolume","Stream adjustment rejected: "+names[i],e) }
+        } catch(e:Exception) { android.util.Log.w("iOSVolume","Stream adjustment rejected: "+names[i],e);lastWritten=-1;levels[i]=runCatching{audio.getStreamVolume(streams[i]).toFloat()/maxima[i]}.getOrDefault(levels[i]).coerceIn(0f,1f) }
         refreshLevels(); animateLevels()
     }
     fun handle(e:MotionEvent) {
         activity()
         if(returning || progress<.94f) return
         calculateLayout()
-        if(e.actionMasked==MotionEvent.ACTION_DOWN && !box.contains(e.x,e.y)){close();return}
+        val localX=(e.x-transformPivotX)/transformScale.coerceAtLeast(.01f)+transformPivotX-animationOffset
+        val localY=(e.y-transformPivotY)/transformScale.coerceAtLeast(.01f)+transformPivotY
+        if(e.actionMasked==MotionEvent.ACTION_DOWN && !box.contains(localX,localY)){close();return}
         if(e.actionMasked==MotionEvent.ACTION_DOWN)tabPressed=appEnabled && tabs.contains(e.x,e.y)
         if(tabPressed){
             if(e.actionMasked==MotionEvent.ACTION_UP){tabPressed=false;if(tabs.contains(e.x,e.y))switchPage(e.x>tabs.centerX())}
@@ -720,8 +722,8 @@ internal class GlassMixerView(
         }
         if(appsOpen){appPage.touch(e);return}
         if(pageBlend>.05f)return
-        val x=(e.x-transformPivotX)/transformScale+transformPivotX-animationOffset
-        val y=(e.y-transformPivotY)/transformScale+transformPivotY
+        val x=localX
+        val y=localY
         when(e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if(!box.contains(x,y)){close();return}

@@ -1,4 +1,4 @@
-# iOSVolume — 0.9.9 Public Beta
+# iOSVolume — 0.9.10 Public Beta
 
 Experimental Samsung SystemUI LSPosed module by [s23_hype](https://t.me/s23_hype).
 
@@ -25,3 +25,5 @@ Lock-screen capsule (enabled by default, configurable): uses Samsung's existing 
 Lock-screen layout follows the native Samsung window position and policy, with a bounded initialization wait and diagnostic fallback logs.
 
 Expanded capsule stream support: ringtone, alarm, notification and system volumes, alongside media and calls. System ringer and DND policy remain authoritative.
+
+Stability pass: audio readback, capture failure handling, stale callback checks, app-volume gesture validation and configuration fallback. CI checks the settings provider schema and version consistency before compilation.

@@ -37,8 +37,8 @@ class ModuleMain : XposedModule() {
     private val main = Handler(Looper.getMainLooper())
     private fun ensureSession(dialog: Dialog): VolumeSession? {
         val existing = sessions[dialog]
-        if (existing != null && existing.isActive()) return existing
-        existing?.close()
+        if (existing != null) return existing
+        // The native dialog owns its entire show cycle, including fallback.
         return VolumeSession(dialog, burst).also { sessions[dialog] = it; it.begin() }
     }
     override fun onModuleLoaded(param: ModuleLoadedParam) { process = param.processName }
@@ -425,7 +425,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if (closed) return
         val id = ++settingsSerial
         settingsWorker.post {
-            val next = VolumeSettings.read(dialog.context)
+            val next = VolumeSettings.read(dialog.context,cachedSettings)
             cachedSettings = next
             haveCachedSettings=true
             main.post {
@@ -813,7 +813,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     }
                     val rect=planned(true);val xy=IntArray(2);root.getLocationOnScreen(xy)
                     val exact=kotlin.math.abs(xy[0]-rect.left)<=px(3f) && kotlin.math.abs(xy[1]-rect.top)<=px(3f)
-                    val ready=visibleWindow(root,rect) && (exact || SystemClock.uptimeMillis()-started>=120L)
+                    val ready=visibleWindow(root,rect) && exact
                     if(!ready){
                         if(SystemClock.uptimeMillis()-started>=600L){
                             root.viewTreeObserver.removeOnPreDrawListener(this);restoreGate=null
@@ -841,9 +841,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             main.postDelayed({if(!closed && restoringCapsule && mixer===view)dialog.dismiss()},850L)
         }catch(e:Throwable){Log.e("iOSVolume","Mixer restore failed",e);dialog.dismiss()}
     }
-    private var closed = false
+    @Volatile private var closed = false
     private var pending = false
-    private var serial = 0
+    @Volatile private var serial = 0
     private var timeoutSerial=0
     private val captureTimeout=Runnable {
         if(!closed && pending && timeoutSerial==serial){pending=false;serial++;if(!locked() && !installedLocked)retry()}
@@ -957,7 +957,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun updateVolume() {
         try {
             val stream=panelStream()
-            if(!selectStream(stream))return
+            if(!selectStream(stream)){
+                if(committed && mixer==null && !VolumeRoute.supported(stream) && stream>=0){dialog.dismiss()}
+                return
+            }
             val current = audio.getStreamVolume(activeAudioStream)
             if (current != lastObserved) {
                 val previous = lastObserved
@@ -980,18 +983,18 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun volume() = audio.getStreamVolume(activeAudioStream).toFloat() / maxVolume
     private fun adjust(value: Float) {
-        if(panelStream()!=activeAudioStream)return
+        if(panelStream()!=activeAudioStream || lockTransition())return
         val level = (value.coerceIn(0f, 1f) * maxVolume + .5f).toInt().coerceIn(minVolume,maxVolume)
         if (lastObserved != level) {
             try {
                 // Leave ringer/DND policy enforcement to AudioManager; never request another stock UI.
                 audio.setStreamVolume(activeAudioStream, level, 0)
                 lastObserved=audio.getStreamVolume(activeAudioStream)
-                capsule?.setVolume(lastObserved.toFloat()/maxVolume)
-            }catch(e:SecurityException){
+                capsule?.syncActualVolume(lastObserved.toFloat()/maxVolume)
+            }catch(e:Exception){
                 Log.w("iOSVolume","Volume adjustment denied by system policy",e)
-                lastObserved=audio.getStreamVolume(activeAudioStream)
-                capsule?.setVolume(lastObserved.toFloat()/maxVolume)
+                lastObserved=runCatching{audio.getStreamVolume(activeAudioStream)}.getOrDefault(lastObserved.coerceIn(minVolume,maxVolume))
+                capsule?.syncActualVolume(lastObserved.toFloat()/maxVolume)
             }
         }
     }
@@ -1065,7 +1068,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             // Capture enough neighboring pixels for the blur and stronger lens distortion.
             val baseMargin=if(morphing)32f else 18f
             val margin=px(maxOf(baseMargin,if(needsBlur)blurDp*2f else 0f,if(optical)18f*appearance.refractionPercent/100f else 0f))
-            r.inset(-margin, -margin); if (!r.intersect(bounds)) { close(); return }
+            r.inset(-margin, -margin); if (!r.intersect(bounds)) { retry(); return }
             val display = root.display?.displayId ?: 0
             pending = true; val id = ++serial
             val wanted=if(optical)captureScale.coerceAtLeast(.35f)else .30f
@@ -1075,11 +1078,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             timeoutSerial=id;main.removeCallbacks(captureTimeout)
             main.postDelayed(captureTimeout,if(forMixer)700L else 350L)
             worker.post {
-                if(locked() || installedLocked){main.post{if(!closed && id==serial){pending=false;main.removeCallbacks(captureTimeout)}};return@post}
+                if(closed || id!=serial || locked() || installedLocked){main.post{if(!closed && id==serial){pending=false;main.removeCallbacks(captureTimeout)}};return@post}
                 val started = ScreenCaptureBridge.capture(display, r, scale, arrayOf(surface), true) { captured ->
                     worker.post process@{
                     // Drop a frame returned across a lock transition before processing it.
-                    if(locked() || installedLocked){main.post{if(!closed && id==serial){pending=false;main.removeCallbacks(captureTimeout)}};return@process}
+                    if(closed || id!=serial || locked() || installedLocked){main.post{if(!closed && id==serial){pending=false;main.removeCallbacks(captureTimeout)}};return@process}
                     // Keep the unblurred and blurred samples paired. Both use the same
                     // crop, scale and timestamp; never pass a blurred frame to the capsule.
                     val bitmap=if(captured!=null)runCatching {
@@ -1133,13 +1136,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             recordBackdrop()
                             val period = captureInterval()
                             main.postDelayed(tick,(period-(SystemClock.uptimeMillis()-lastCaptureStart)).coerceAtLeast(1L))
-                        } catch (e: Throwable) { Log.e("iOSVolume", "Rendering setup failed", e); close() }
+                        } catch (e: Exception) { Log.w("iOSVolume", "Backdrop rejected; keeping capsule visible", e); retry() }
                     }
                     }
                 }
                 if (!started) main.post { if (!closed && pending && serial == id) { pending = false;main.removeCallbacks(captureTimeout);retry() } }
             }
-        } catch (e: Throwable) { Log.e("iOSVolume", "Capture failed", e); close() }
+        } catch (e: Exception) { Log.w("iOSVolume", "Capture failed; retaining last valid material", e); pending=false;serial++;main.removeCallbacks(captureTimeout);retry() }
     }
     private fun retry() {
         if(locked() || installedLocked)return
@@ -1154,7 +1157,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         minVolume=runCatching{audio.getStreamMinVolume(activeAudioStream)}.getOrDefault(if(VolumeRoute.isCall(activeAudioStream))1 else 0).coerceIn(0,maxVolume)
         val initialVolume = volume()
         lastObserved = audio.getStreamVolume(activeAudioStream)
-        settings=landscapeSettings(cachedSettings)
+        // Use this session's validated preferences, not another window's cache.
+        settings=landscapeSettings(settings)
         val v = CapsuleView(dialog.context, initialVolume, ::adjust, { if(closing && dialog.isShowing)dialog.dismiss() else close() }, ::confirmFrame)
         v.setStyle(settings)
         v.setAudioGlyph(routeIcon,VolumeRoute.isCall(activeAudioStream))

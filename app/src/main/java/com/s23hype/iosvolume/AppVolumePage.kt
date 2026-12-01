@@ -68,11 +68,11 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
     fun configure(on:Boolean,packages:Set<String>,style:Int,theme:Int){
         val changed=selected!=packages || enabled!=on
         enabled=on;selected=packages;motion=style;materialTheme=theme
-        if(changed && visible){generation++;pending=false;refresh(true)}
+        if(changed){generation++;pending=false;drag=null;downButton=0;rows=emptyList();page=0;if(visible && enabled)refresh(true)}
     }
     fun show(on:Boolean){
         visible=on
-        if(on){refresh(true);start()} else {drag?.let{it.stretchTarget=0f;it.stretchUntil=0L};drag=null;downButton=0}
+        if(on){refresh(true);start()} else {generation++;pending=false;drag?.let{it.stretchTarget=0f;it.stretchUntil=0L};drag=null;downButton=0}
     }
     fun dispose(){disposed=true;visible=false;drag=null;generation++;host.removeCallbacks(step);ui.removeCallbacks(step)}
     private fun read(uid:Int):Int?=runCatching{(getter?.invoke(audio,uid) as? Int)?.takeIf{it in 0..100}}.getOrNull()
@@ -149,12 +149,14 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
         generation++;pending=false
         worker.post {
             val ok=runCatching{checkNotNull(setter).invoke(audio,uid,value);true}.getOrDefault(false)
-            if(!ok)ui.post{
-                if(!disposed){status="Volume change rejected";row.target=(readBackFallback(row))/100f;host.invalidate()}
+            if(!ok){
+                val actual=read(uid)
+                ui.post{
+                    if(!disposed && row in rows && row.lastSent==value){status="Volume change rejected";val restored=actual ?: (row.level*100f).roundToInt().coerceIn(0,100);row.target=restored/100f;row.lastSent=restored;start();host.invalidate()}
+                }
             }
         }
     }
-    private fun readBackFallback(row:Row)=row.item.value
     private fun start(){if(!running && !disposed){running=true;lastFrame=0L;host.postOnAnimation(step)}}
     private val step=object:Runnable{
         override fun run(){
@@ -240,7 +242,9 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
         if((page+1)*4<rows.size){val x=next.centerX();val y=next.centerY();c.drawLine(x-dp(3f),y-dp(5f),x+dp(2f),y,p);c.drawLine(x+dp(2f),y,x-dp(3f),y+dp(5f),p)}
     }
     private fun adjust(row:Row,x:Float,y:Float){
-        val slot=slots[rows.indexOf(row)%4]
+        val index=rows.indexOf(row)
+        if(index<0 || index/4!=page)return
+        val slot=slots[index%4]
         val raw=if(horizontalLayout)(x-slot.left)/slot.width().coerceAtLeast(1f) else (slot.bottom-y)/slot.height().coerceAtLeast(1f)
         val value=(raw.coerceIn(0f,1f)*100).roundToInt()
         row.stretchTarget=when{raw>1f->((raw-1f)*4f).coerceAtMost(1f);raw<0f->(raw*4f).coerceAtLeast(-1f);else->((value/100f-row.target)*5f).coerceIn(-1f,1f)}

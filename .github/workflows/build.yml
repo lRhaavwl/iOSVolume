@@ -18,6 +18,8 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           (yes || true) | sdkmanager --licenses >/dev/null
           sdkmanager 'platforms;android-36'
+      - name: Check settings and version invariants
+        run: python3 tools/check_source.py
       - run: gradle --no-daemon :app:assembleDebug
       - name: Name public beta APK
         run: |

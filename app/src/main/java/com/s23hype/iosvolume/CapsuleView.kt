@@ -193,6 +193,11 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         stretchTarget = 0f; stretchUntil = 0L; edgePulseTarget = 0f; edgeUntil = 0L; start()
     }
     fun dispose() { cancelGesture(); ticking = false; removeCallbacks(step); removeCallbacks(compact); frame = null; backgroundShader = null;rawShader=null }
+    fun syncActualVolume(v:Float){
+        val actual=v.coerceIn(0f,1f)
+        if(dragging){target=actual;level=actual;velocity=0f;invalidate()}
+        else setVolume(actual)
+    }
     fun setVolume(v: Float) {
         if (dragging || abs(v-target) < .001f) return
         val next = v.coerceIn(0f,1f)
@@ -266,7 +271,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         try { drawCapsule(canvas); cadence.record(drawStarted); if (!handedOff && !readyPosted && shown >= .32f && (if(horizontalBar)width >= dp(180f) && height >= dp(72f) else width >= dp(65f) && height >= dp(190f))) { readyPosted = true; post { frameReady(); readyPosted = false } } } catch (e: Throwable) { broken = true; android.util.Log.e("iOSVolume", "Glass shader failed", e); post { failure() } }
     }
     private fun drawCapsule(c: Canvas) {
-        check(c.isHardwareAccelerated)
+        // The material renderer already handles unsupported/software canvases.
         if(horizontalBar){drawHorizontal(c);return}
         val t = expanded.coerceIn(0f,1f); val vis = shown.coerceIn(0f,1f)
         // Recompute geometry so refraction, rim, fill and icon all follow the stretch.
@@ -479,7 +484,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                     dragging=false; stretchTarget=0f; stretchUntil=0L; start()
                     
                     if(hasDragged && e.actionMasked==MotionEvent.ACTION_UP) { shrinkToEdge();onAdjustmentFinished?.invoke() }
-                    else if(!hasDragged && e.actionMasked==MotionEvent.ACTION_UP) performClick()
+                    else if(!hasDragged && e.actionMasked==MotionEvent.ACTION_UP) {performClick();onAdjustmentFinished?.invoke()}
                     else if(e.actionMasked==MotionEvent.ACTION_CANCEL)onAdjustmentFinished?.invoke()
                     return true
                 }
