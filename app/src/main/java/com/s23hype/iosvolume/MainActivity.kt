@@ -52,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var showSystem:Switch
     private lateinit var showModes:Switch
     private lateinit var mediaDuringCalls:Switch
+    private lateinit var lockscreenBar:Switch
     private lateinit var body: LinearLayout
     private lateinit var screenScroll:ScrollView
     private lateinit var menu:LinearLayout
@@ -156,6 +157,7 @@ class MainActivity : Activity() {
         showSystem.isChecked=settings.showSystemVolume
         showModes.isChecked=settings.showSoundModes
         mediaDuringCalls.isChecked=settings.mediaDuringCalls
+        lockscreenBar.isChecked=settings.lockscreenBar
         chooseApps.isEnabled=settings.appVolume
         chooseApps.alpha=if(settings.appVolume)1f else .45f
         chooseApps.text="Choose apps · ${settings.appPackages.size}"
@@ -347,7 +349,7 @@ class MainActivity : Activity() {
         val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(12),dp(12),dp(12),dp(17));background=shape(0xff151b27.toInt(),28,0xff2a3547.toInt())}
         header.addView(DepthEmblem(this,0),LinearLayout.LayoutParams(-1,dp(108)))
         header.addView(text("Make it yours",29f,Color.WHITE,true).apply{gravity=Gravity.CENTER;letterSpacing=-.035f})
-        header.addView(text("Public Beta 0.9.6  ·  s23_hype",12f,0xffa4b3cc.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
+        header.addView(text("Public Beta 0.9.7  ·  s23_hype",12f,0xffa4b3cc.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
         body.addView(header,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         hero=header
         menu=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -472,6 +474,9 @@ class MainActivity : Activity() {
         motion=GlassChoice(this,listOf("Classic","Wave","Particles")){update(settings.copy(motion=it));preview.playDemo()}
         animations.addView(motion,LinearLayout.LayoutParams(-1,dp(48)))
         val visibility=section("Mixer controls")
+        lockscreenBar=Switch(this).apply{text="Custom bar on lock screen";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(lockscreenBar=checked))}}
+        visibility.addView(lockscreenBar,LinearLayout.LayoutParams(-1,dp(52)))
+        visibility.addView(text("Uses the existing Samsung volume window. Live screen sampling and the expanded mixer stay off while locked.",12f,0xffaab7ca.toInt()))
         showTabs=Switch(this).apply{text="System / Apps tabs";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showMixerTabs=checked))}}
         showSystem=Switch(this).apply{text="Horizontal System volume";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSystemVolume=checked))}}
         showModes=Switch(this).apply{text="Sound / Vibrate / Silent";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSoundModes=checked))}}
@@ -485,7 +490,7 @@ class MainActivity : Activity() {
         chooseApps=action("Choose apps"){pickApps()}
         apps.addView(chooseApps,LinearLayout.LayoutParams(-1,dp(44)))
         val about=section("About")
-        about.addView(text("0.9.6 · Public Beta",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        about.addView(text("0.9.7 · Public Beta",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
         about.addView(action("Public Beta information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.reviewBeta()},LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
         about.addView(action("Telegram · @s23_hype"){WelcomeFlow.openChannel(this)},LinearLayout.LayoutParams(-1,dp(46)))
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})

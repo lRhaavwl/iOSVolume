@@ -258,6 +258,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         }.getOrDefault(0f)
     }
     private val keyguard = dialog.context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+    // Only decorate the existing Samsung volume window. Never request dismissal of
+    // keyguard, change secure flags or capture lock-screen pixels.
+    private fun locked():Boolean=runCatching{keyguard.isKeyguardLocked}.getOrDefault(true) || dialog.field("panelView")?.field("isLockscreen")==true
+    @Volatile private var installedLocked=false
+    private fun lockTransition():Boolean=installed && installedLocked!=locked()
     private var oldAttrs: WindowManager.LayoutParams? = null
     private var oldBackground: android.graphics.drawable.Drawable? = null
     private data class NativeState(val alpha: Float, val visibility: Int)
@@ -421,6 +426,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 val moved = applied.right != settings.right || applied.height != settings.height || applied.landscapePositionX!=settings.landscapePositionX || applied.landscapeY!=settings.landscapeY
                 val materialChanged=applied.sliderTheme!=settings.sliderTheme || applied.resolvedMixerTheme!=settings.resolvedMixerTheme || applied.liquidBlur!=settings.liquidBlur || applied.blurRadiusDp!=settings.blurRadiusDp || applied.refractionPercent!=settings.refractionPercent || applied.safeGlass!=settings.safeGlass
                 settings = applied;settingsLoaded=true
+                if (installed && installedLocked && !settings.lockscreenBar){dialog.dismiss();return@post}
                 if (installed) {
                     capsule?.setStyle(settings)
                     if(stableSurface && moved)layoutCapsule()
@@ -452,7 +458,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             if (closed || closing || !installed) return
             // A rotation invalidates both the capture crop and the morph origin.
             // End only this transient HUD; the next key opens in the new orientation.
-            if(installedBounds!=screenBounds()){dialog.dismiss();return}
+            if(installedBounds!=screenBounds() || lockTransition()){dialog.dismiss();return}
             updateVolume()
             refreshRoute()
             mixer?.refreshLevels()
@@ -642,7 +648,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val bounds=screenBounds()
         return bounds.width()>=px(245f) && bounds.height()>=px(250f)
     }
-    private fun mixerAllowed() = VolumeRoute.supported(activeAudioStream) && !keyguard.isKeyguardLocked && supportedWindow()
+    private fun mixerAllowed() = VolumeRoute.supported(activeAudioStream) && !locked() && supportedWindow()
     fun ownsDismissAnimation():Boolean=installed && !closed
     fun keepMixerOpen(): Boolean = !closed && !closing &&
         (if(mixer!=null) mixerAllowed() && SystemClock.uptimeMillis()<mixerDeadline else ownDismissAfterMixer && mediaOnly())
@@ -653,7 +659,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun resetCapture() {
         serial++; pending=false; hasBackdrop=false; misses=0
         main.removeCallbacks(captureTimeout);main.removeCallbacks(tick)
-        if(committed && !closed && !closing) main.postDelayed(tick,8L)
+        if(committed && !closed && !closing && !locked() && !installedLocked) main.postDelayed(tick,8L)
     }
     private fun openMixer(fromTouch:Boolean = true) {
         if(!committed || closed || closing || mixer!=null || !mixerAllowed()) return
@@ -809,7 +815,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var serial = 0
     private var timeoutSerial=0
     private val captureTimeout=Runnable {
-        if(!closed && pending && timeoutSerial==serial){pending=false;serial++;retry()}
+        if(!closed && pending && timeoutSerial==serial){pending=false;serial++;if(!locked() && !installedLocked)retry()}
     }
     private var misses = 0
     private var installed = false
@@ -840,8 +846,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val panel=dialog.field("panelView") ?: return false
         val state=panel.field("panelState") ?: latestState ?: return false
         val active=panelStream()
-        if(!VolumeRoute.supported(active) || keyguard.isKeyguardLocked)return false
-        if(state.call("isExpanded")==true || state.call("isDualAudio")==true || panel.field("isDualViewEnabled")==true || panel.field("isLockscreen")==true)return false
+        if(!VolumeRoute.supported(active) || (locked() && !settings.lockscreenBar))return false
+        if(state.call("isExpanded")==true || state.call("isDualAudio")==true || panel.field("isDualViewEnabled")==true)return false
         return supportedWindow()
     }
     fun begin() {
@@ -865,6 +871,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     fun panelUpdated(state: Any?) {
         if (closed || stockOnly) return
+        if(lockTransition()){dialog.dismiss();return}
         rememberState(state)
         observeKey(state)
         if(closing)return
@@ -896,6 +903,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     fun isActive(): Boolean = !closed
     fun sync(state: Any? = null) {
         if (closed || stockOnly) return
+        if(lockTransition()){dialog.dismiss();return}
         rememberState(state)
         observeKey(state)
         if(closing)return
@@ -971,6 +979,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun capture() {
         if (closed || closing || restoringCapsule || pending || !committed) return
+        if(locked() || installedLocked)return
         // One capture at a time, paced by elapsed time instead of waiting 100 ms
         // after every callback. Spring geometry is always display-vsync driven.
         val now = SystemClock.uptimeMillis()
@@ -1021,8 +1030,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             timeoutSerial=id;main.removeCallbacks(captureTimeout)
             main.postDelayed(captureTimeout,if(forMixer)700L else 350L)
             worker.post {
+                if(locked() || installedLocked){main.post{if(!closed && id==serial){pending=false;main.removeCallbacks(captureTimeout)}};return@post}
                 val started = ScreenCaptureBridge.capture(display, r, scale, arrayOf(surface), true) { captured ->
                     worker.post process@{
+                    // Drop a frame returned across a lock transition before processing it.
+                    if(locked() || installedLocked){main.post{if(!closed && id==serial){pending=false;main.removeCallbacks(captureTimeout)}};return@process}
                     // Keep the unblurred and blurred samples paired. Both use the same
                     // crop, scale and timestamp; never pass a blurred frame to the capsule.
                     val bitmap=if(captured!=null)runCatching {
@@ -1049,6 +1061,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     main.post {
                         if (closed || id != serial || !pending) return@post
                         pending = false;main.removeCallbacks(captureTimeout)
+                        if(locked() || installedLocked)return@post
                         if (bitmap == null || bitmap.width < 2 || bitmap.height < 2) { retry(); return@post }
                         try {
                             if (!dialog.isShowing) { close(); return@post }
@@ -1084,6 +1097,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         } catch (e: Throwable) { Log.e("iOSVolume", "Capture failed", e); close() }
     }
     private fun retry() {
+        if(locked() || installedLocked)return
         if (++misses >= 3 && !hasBackdrop) {
             Log.w("iOSVolume", "Capture unavailable; retaining visible translucent capsule")
             main.postDelayed(tick, 400L)
@@ -1100,7 +1114,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         v.setStyle(settings)
         v.setAudioGlyph(routeIcon,VolumeRoute.isCall(activeAudioStream))
         refreshRoute(true)
-        v.onLongPress = { openMixer() }
+        if(!locked())v.onLongPress = { openMixer() }
         v.onExpandedByTouch = {
             pressCount = 1; burst.reset();subsequentKey=false
             firstNativeDown=SystemClock.uptimeMillis();nativeDown=false;nativeRelease=false
@@ -1124,11 +1138,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         decor = root
         installed = true
         installedBounds=screenBounds()
+        installedLocked=locked()
         root.setPadding(0,0,0,0)
         root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
         capsule = v
         RefreshTarget.request(v,requestedRefresh)
-        stableSurface=enableStableSurface(root)
+        stableSurface=!installedLocked && enableStableSurface(root)
         if(stableSurface)layoutCapsule()
         root.viewTreeObserver.addOnPreDrawListener(initialPosition)
         // Hide stock content before the first custom frame, not after its animation begins.
@@ -1160,6 +1175,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if (closed || committed) return
         val root = decor ?: return
         val v = capsule ?: return
+        if(lockTransition()){dialog.dismiss();return}
         val visible = Rect()
         if (!dialog.isShowing || !mediaOnly() || !v.isShown || !v.getGlobalVisibleRect(visible)
             || (if(settings.horizontalBar)visible.width()<px(180f) || visible.height()<px(72f) else visible.width()<px(65f) || visible.height()<px(190f))
@@ -1188,9 +1204,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             pinWindow()
             main.removeCallbacks(readinessTimeout)
             // Never sample the native panel during the initial handoff.
-            main.postDelayed(tick, 8L)
+            if(!locked() && !installedLocked)main.postDelayed(tick, 8L)
             ownDismissAfterMixer=true;refreshPostMixerDismiss()
-            Log.i("iOSVolume", "Visible capsule confirmed; starting glass capture")
+            Log.i("iOSVolume", if(installedLocked) "Visible lock-screen capsule; no capture" else "Visible capsule confirmed; starting glass capture")
             // Single press opens the normal capsule; double tap enters edge mode.
             // Mixer opens only on an explicit hold on the capsule.
         } catch (e: Throwable) { Log.e("iOSVolume", "Handoff failed", e); close() }
@@ -1248,6 +1264,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     fun touch(event: android.view.MotionEvent): Boolean {
         val v = capsule ?: return false
         if (!committed || closed) return false
+        if(lockTransition()){dialog.dismiss();return true}
         if(mixer==null && !mediaOnly())return false
         return try {
             val mv=mixer
