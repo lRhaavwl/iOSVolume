@@ -53,6 +53,13 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
     private val next=RectF()
     private var motion=1
     private var materialTheme=0
+    private var palette=VolumeSettings()
+    private var iconTint:ColorFilter?=null
+    fun setPalette(settings:VolumeSettings){
+        palette=settings
+        val color=if(settings.cyan)VolumePalette.cyan else settings.iconColor
+        iconTint=if(color==0)null else PorterDuffColorFilter(color,PorterDuff.Mode.SRC_IN)
+    }
     var drawOpticalTrack:((Canvas,Paint,RectF,Float,Int,Int)->Boolean)?=null
     private var lastFrame=0L
     private var running=false
@@ -212,11 +219,11 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
                     GlassMaterial.track(c,p,rect,rad,materialTheme,rowAlpha,host.resources.displayMetrics.density)
                 c.restoreToCount(empty)
             }
-            p.color=Color.argb(rowAlpha,250,250,248);c.drawPath(fill,p);if(horizontalLayout)row.liquid.horizontalParticles(c,rect,row.level,motion,appear) else row.liquid.particles(c,rect,row.level,motion,appear)
+            p.color=VolumePalette.alpha(palette.fillColor,rowAlpha);c.drawPath(fill,p);if(horizontalLayout)row.liquid.horizontalParticles(c,rect,row.level,motion,appear) else row.liquid.particles(c,rect,row.level,motion,appear)
             val size=min(dp(30f),min(rect.width(),rect.height())*.58f);val cy=if(horizontalLayout)rect.centerY() else rect.bottom-rect.width()*.48f
             val cx=if(horizontalLayout)rect.left+rect.height()*.55f else rect.centerX()
             iconRect.set(cx-size/2,cy-size/2,cx+size/2,cy+size/2)
-            p.color=Color.WHITE;p.alpha=rowAlpha;c.drawBitmap(row.item.icon,null,iconRect,p);c.restoreToCount(save)
+            p.color=Color.WHITE;p.alpha=rowAlpha;p.colorFilter=iconTint;c.drawBitmap(row.item.icon,null,iconRect,p);p.colorFilter=null;c.restoreToCount(save)
             GlassMaterial.edge(c,p,rect,rad,materialTheme,rowAlpha,host.resources.displayMetrics.density)
             if(horizontalLayout)continue
             text.textSize=dp(11f);text.color=Color.argb(rowAlpha,250,250,250);c.drawText("${(row.target*100).roundToInt()}%",slot.centerX(),slot.top-dp(10f),text)
@@ -228,7 +235,7 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
         if(status=="Volume change rejected")c.drawText(status,box.centerX(),box.bottom-dp(45f),text)
         text.color=Color.argb(a,240,240,245)
         c.drawText("${page+1} / ${(rows.size+3)/4}",box.centerX(),previous.centerY()+dp(4f),text)
-        p.color=Color.argb(a,240,240,245);p.strokeWidth=dp(2f);p.strokeCap=Paint.Cap.ROUND
+        p.color=VolumePalette.icon(palette,Color.argb(a,240,240,245));p.strokeWidth=dp(2f);p.strokeCap=Paint.Cap.ROUND
         if(page>0){val x=previous.centerX();val y=previous.centerY();c.drawLine(x+dp(3f),y-dp(5f),x-dp(2f),y,p);c.drawLine(x-dp(2f),y,x+dp(3f),y+dp(5f),p)}
         if((page+1)*4<rows.size){val x=next.centerX();val y=next.centerY();c.drawLine(x-dp(3f),y-dp(5f),x+dp(2f),y,p);c.drawLine(x+dp(2f),y,x-dp(3f),y+dp(5f),p)}
     }

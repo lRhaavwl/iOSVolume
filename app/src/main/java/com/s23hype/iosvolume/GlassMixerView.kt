@@ -167,6 +167,7 @@ internal class GlassMixerView(
     private val materialLens=LiquidMaterial(d)
     private val trackLenses=Array(streams.size){LiquidMaterial(d)}
     private val appLenses=Array(4){LiquidMaterial(d)}
+    private var palette=appSettings
     private var capsuleTheme=appSettings.sliderTheme
     // The expanded mixer has one material for its background AND all tracks.
     private var materialTheme=appSettings.resolvedMixerTheme
@@ -213,6 +214,7 @@ internal class GlassMixerView(
     private val returnOrigin=RectF()
     private var returnStart=1f
     private val appPage=AppVolumePage(this,audio,activity,right).apply{horizontalLayout=horizontalBar}.apply{configure(appSettings.appVolume && appSettings.showMixerTabs,appSettings.appPackages,appSettings.motion,appSettings.resolvedMixerTheme)
+        setPalette(appSettings)
         drawOpticalTrack={canvas,paint,rect,rad,alpha,index->
             drawSliderMaterial(canvas,paint,rect,rad,alpha,appLenses[index])
             true
@@ -223,7 +225,7 @@ internal class GlassMixerView(
     private val tabs=RectF()
     private var tabPressed=false
     fun setAppSettings(settings:VolumeSettings){
-        configureOptics(settings)
+        palette=settings;configureOptics(settings);appPage.setPalette(settings)
         capsuleTheme=settings.sliderTheme;materialTheme=settings.resolvedMixerTheme;heavyGlass=settings.glassStrength==1;showSystemVolume=settings.showSystemVolume;showSoundModes=settings.showSoundModes;allowMediaDuringCalls=settings.mediaDuringCalls;appEnabled=settings.appVolume && settings.showMixerTabs;appPage.configure(appEnabled,settings.appPackages,settings.motion,settings.resolvedMixerTheme)
         if(!appEnabled && appsOpen)switchPage(false)
         if(active>=0 && !visibleStream(active)){active=-1;lastWritten=-1;lastTouchFraction=Float.NaN}
@@ -437,7 +439,7 @@ internal class GlassMixerView(
         if(!optical){
             // Every non-refractive track samples the real live blur, not the
             // already-rendered parent background or a clear translucent tint.
-            GlassMaterial.surface(c,paint,r,rad,if(materialTheme==2 && !liquidBlur)backdrop ?: blurredBackdrop else blurredBackdrop ?: backdrop,materialTheme,alpha,1f)
+            GlassMaterial.surface(c,paint,r,rad,if(materialTheme==2 && !liquidBlur && !palette.safeGlass)backdrop ?: blurredBackdrop else blurredBackdrop ?: backdrop,materialTheme,alpha,1f)
             if(materialTheme==1){
                 paint.color=Color.argb((alpha*.12f).toInt(),230,238,250)
                 c.drawRoundRect(r,rad,rad,paint)
@@ -446,7 +448,7 @@ internal class GlassMixerView(
     }
     private fun drawPanelMaterial(c:Canvas,r:RectF,rad:Float,theme:Int,opacity:Int,lens:LiquidMaterial){
         if(theme!=2 || !lens.draw(c,p,r,rad,backdrop ?: blurredBackdrop,opacity,0x301c2331,volumeOptics=true,heavy=heavyGlass,softSource=blurredBackdrop))
-            GlassMaterial.surface(c,p,r,rad,if(theme==2 && !liquidBlur)backdrop ?: blurredBackdrop else blurredBackdrop ?: backdrop,theme,opacity,1f)
+            GlassMaterial.surface(c,p,r,rad,if(theme==2 && !liquidBlur && !palette.safeGlass)backdrop ?: blurredBackdrop else blurredBackdrop ?: backdrop,theme,opacity,1f)
         GlassMaterial.edge(c,p,r,rad,theme,opacity,d)
     }
     private fun prepareGeometry() {
@@ -559,7 +561,7 @@ internal class GlassMixerView(
                     glass(c,r,rad,i+1,Color.argb(75,30,31,37),if(i==0)(alpha*a).toInt() else alpha)
                     c.restoreToCount(empty)
                 }
-                p.color=Color.argb(alpha,250,250,248)
+                p.color=VolumePalette.alpha(palette.fillColor,alpha)
                 c.drawPath(fillPath,p)
                 liquid[i].particles(c,r,f,motionStyle,appear)
                 c.restoreToCount(clipped)
@@ -568,9 +570,9 @@ internal class GlassMixerView(
                 // Draw the symbol in both clipped regions for correct contrast at any volume.
                 val save=c.save();path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
                 if(f<.999f){val top=c.save();c.clipOutPath(fillPath)
-                    drawIcon(c,if(i==5)8 else i,r.centerX(),iy,if((i==0 || i==5) && cyan)Color.argb(alpha,0,185,215) else Color.argb(alpha,242,242,245),if(i==0)mix(.84f/.72f,1f,a) else 1f);c.restoreToCount(top)}
+                    drawIcon(c,if(i==5)8 else i,r.centerX(),iy,Color.argb(alpha,242,242,245),if(i==0)mix(.84f/.72f,1f,a) else 1f);c.restoreToCount(top)}
                 if(f>.001f){val low=c.save();c.clipPath(fillPath)
-                    drawIcon(c,if(i==5)8 else i,r.centerX(),iy,if((i==0 || i==5) && cyan)Color.argb(alpha,0,185,215) else Color.argb(alpha,72,72,77),if(i==0)mix(.84f/.72f,1f,a) else 1f);c.restoreToCount(low)}
+                    drawIcon(c,if(i==5)8 else i,r.centerX(),iy,VolumePalette.filledIcon(palette,alpha),if(i==0)mix(.84f/.72f,1f,a) else 1f);c.restoreToCount(low)}
                 c.restoreToCount(save)
                 if(extraMediaVisible()){
                     val labelAlpha=(alpha*a).toInt().coerceIn(0,255)
@@ -586,7 +588,7 @@ internal class GlassMixerView(
                 drawSliderMaterial(c,p,tr,tr.height()/2,alpha,trackLenses[4])
                 GlassMaterial.edge(c,p,tr,tr.height()/2,materialTheme,alpha,d)
                 val clipped=c.save();path.reset();path.addRoundRect(tr,tr.height()/2,tr.height()/2,Path.Direction.CW);c.clipPath(path)
-                p.color=Color.argb(alpha,250,250,248);if(f>.001f)c.drawRoundRect(tr.left,tr.top,tr.left+tr.width()*f,tr.bottom,tr.height()/2,tr.height()/2,p)
+                p.color=VolumePalette.alpha(palette.fillColor,alpha);if(f>.001f)c.drawRoundRect(tr.left,tr.top,tr.left+tr.width()*f,tr.bottom,tr.height()/2,tr.height()/2,p)
                 c.restoreToCount(clipped)
             }
         }
@@ -632,20 +634,21 @@ internal class GlassMixerView(
         val saved=c.save();c.clipPath(path)
         val empty=c.save();c.clipOutPath(fill)
         glass(c,r,rad,i+1,Color.argb(75,30,31,37),alpha);c.restoreToCount(empty)
-        p.color=Color.argb(alpha,250,250,248);c.drawPath(fill,p)
+        p.color=VolumePalette.alpha(palette.fillColor,alpha);c.drawPath(fill,p)
         liquid[i].horizontalParticles(c,r,f,motionStyle,alpha/255f)
         // One upright icon, anchored to the left cap; no stream labels.
         val x=r.left+r.height()*.55f;val y=r.centerY()
         val scale=(r.height()/dp(54f)).coerceIn(.40f,1.05f)
-        val light=if((i==0 || i==5)&&cyan)Color.argb(alpha,0,185,215)else Color.argb(alpha,242,242,245)
-        val dark=if((i==0 || i==5)&&cyan)light else Color.argb(alpha,72,72,77)
+        val light=Color.argb(alpha,242,242,245)
+        val dark=VolumePalette.filledIcon(palette,alpha)
         val e=c.save();c.clipOutPath(fill);drawIcon(c,if(i==5)8 else i,x,y,light,scale);c.restoreToCount(e)
         val v=c.save();c.clipPath(fill);drawIcon(c,if(i==5)8 else i,x,y,dark,scale);c.restoreToCount(v)
         c.restoreToCount(saved);GlassMaterial.edge(c,p,r,rad,materialTheme,alpha,d)
     }
     private var audioGlyph=AudioGlyph.SPEAKER
     fun setAudioGlyph(icon:AudioGlyph){if(audioGlyph!=icon){audioGlyph=icon;invalidate()}}
-    private fun drawIcon(c:Canvas,i:Int,x:Float,y:Float,color:Int,scale:Float=1f) {
+    private fun drawIcon(c:Canvas,i:Int,x:Float,y:Float,baseColor:Int,scale:Float=1f) {
+        val color=VolumePalette.icon(palette,baseColor)
         if(i==0){glyph.draw(c,x,y,dp(.72f)*scale,drawn[0],color,audioGlyph);return}
         if(i==8){glyph.draw(c,x,y,dp(.64f)*scale,drawn[5],color,if(VolumeRoute.isCall(streams[5]))AudioGlyph.PHONE else AudioGlyph.SPEAKER);return}
         val save=c.save();c.translate(x,y);c.scale(d*scale,d*scale)

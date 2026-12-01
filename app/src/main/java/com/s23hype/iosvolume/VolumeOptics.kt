@@ -29,9 +29,9 @@ internal class VolumeOptics(private val density:Float){
                 lens.setFloatUniform("halfSize",r.width()*.5f,r.height()*.5f)
                 lens.setFloatUniform("radius",radius)
                 lens.setFloatUniform("edge",edge)
-                lens.setFloatUniform("bendStrength",edge*(if(heavy)1.14f else .62f)*refraction.coerceIn(0f,2f))
+                lens.setFloatUniform("bendStrength",edge*(if(heavy)1.32f else .83f)*refraction.coerceIn(0f,2f))
                 lens.setFloatUniform("strength",if(heavy)1f else 0f)
-                lens.setFloatUniform("rimWidth",(2.5f*density).coerceAtLeast(1f))
+                lens.setFloatUniform("rimWidth",(2.8f*density).coerceAtLeast(1f))
                 lens.setFloatUniform("tint",Color.red(tint)/255f,Color.green(tint)/255f,Color.blue(tint)/255f,Color.alpha(tint)/255f)
                 previous.set(r);previousRadius=rad;previousHeavy=heavy;previousTint=tint;previousRefraction=refraction
             }
@@ -83,10 +83,10 @@ internal class VolumeOptics(private val density:Float){
                     float bevel=smoothstep(0.04,0.58,band)*(1.0-smoothstep(0.74,1.0,band));
                     float grazing=abs(dot(normal,float2(-0.707,-0.707)));
                     grazing=grazing*grazing*grazing;
-                    float reflection=mix(0.58,0.90,strength);
-                    float lit=mix(0.42,0.65,strength)*rim*(0.18+0.5*light)
+                    float reflection=mix(0.72,1.04,strength);
+                    float lit=mix(0.54,0.78,strength)*rim*(0.20+0.58*light)
                         +reflection*(bend*0.12*light+bevel*(0.025+0.13*grazing));
-                    float dark=mix(0.85,1.15,strength)*(bend*0.06+bevel*0.10)*shade;
+                    float dark=mix(0.92,1.20,strength)*(bend*0.06+bevel*0.10)*shade;
                     col.rgb+=half3(lit-dark*col.a);
                     col.a=clamp(max(col.a,half(lit+dark)),0.0,1.0);
                 }

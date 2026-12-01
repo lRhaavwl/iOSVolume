@@ -52,6 +52,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var readyPosted = false
     private var rightSide = false
     private var cyan = false
+    private var palette=VolumeSettings()
     private var compactMode = false
     private var horizontalBar = false
     private var horizontalAnchor=0f
@@ -141,7 +142,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             horizontalBar=settings.horizontalBar;cancelGesture();compactMode=false;expandTarget=1f;expanded=1f;shapeVelocity=0f;start()
         }
         horizontalAnchor=settings.landscapePositionX;horizontalVerticalAnchor=settings.landscapeY
-        rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; materialTheme=settings.sliderTheme;heavyGlass=settings.glassStrength==1;liquidBlur=settings.liquidBlur && settings.blurRadiusDp>0;liquidMaterial.configure(settings);edgeGlow.configure(settings);backdropDirty=true;invalidate()
+        palette=settings;rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; materialTheme=settings.sliderTheme;heavyGlass=settings.glassStrength==1;liquidBlur=settings.liquidBlur && settings.blurRadiusDp>0;liquidMaterial.configure(settings);edgeGlow.configure(settings);backdropDirty=true;invalidate()
     }
     fun clearBackdrop() { frame = null; backgroundShader = null; rawShader=null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
@@ -333,9 +334,9 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         }
         val opacity=(vis*255).toInt()
         if(materialTheme!=2 || expansion<.20f || !liquidMaterial.draw(c,p,shape,radius,rawShader ?: shader,opacity,0x301c2331,volumeOptics=true,heavy=heavyGlass,softSource=shader))
-            GlassMaterial.surface(c,p,shape,radius,if(materialTheme==2 && !liquidBlur)rawShader ?: shader else shader ?: rawShader,materialTheme,opacity,expansion)
+            GlassMaterial.surface(c,p,shape,radius,if(materialTheme==2 && !liquidBlur && !palette.safeGlass)rawShader ?: shader else shader ?: rawShader,materialTheme,opacity,expansion)
         c.restoreToCount(glassClip)
-        p.color=Color.argb((vis*255).toInt(),250,250,248)
+        p.color=VolumePalette.alpha(palette.fillColor,(vis*255).toInt())
         c.drawPath(fillPath,p)
         if(expansion>.35f)liquid.particles(c,shape,progress,motionStyle,vis*expansion)
         c.restoreToCount(saved)
@@ -348,8 +349,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             val centerX=shape.centerX()
             val centerY=shape.bottom-h*.19f
             val inFill=((centerY-fillTop)/dp(18f)+.5f).coerceIn(0f,1f)
-            p.color=if (cyan) Color.argb((a*245).toInt(),0,185,215)
-                else Color.argb((a*205).toInt(),lerp(238f,87f,inFill).toInt(),lerp(237f,86f,inFill).toInt(),lerp(229f,84f,inFill).toInt())
+            p.color=if(inFill>.5f)VolumePalette.filledIcon(palette,(a*245).toInt()) else VolumePalette.icon(palette,Color.argb((a*245).toInt(),242,242,245))
             val iconSave=c.save()
             c.clipPath(clip)
             speaker.draw(c,centerX,centerY,dp(if(horizontalBar).68f else .84f)*expansion,level,p.color,audioGlyph)
@@ -400,17 +400,17 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val saved=c.save();c.clipPath(clip)
         val empty=c.save();c.clipOutPath(fill)
         if(materialTheme!=2 || expansion<.20f || !liquidMaterial.draw(c,p,shape,radius,rawShader ?: shader,opacity,0x301c2331,volumeOptics=true,heavy=heavyGlass,softSource=shader))
-            GlassMaterial.surface(c,p,shape,radius,if(materialTheme==2 && !liquidBlur)rawShader ?: shader else shader ?: rawShader,materialTheme,opacity,expansion)
+            GlassMaterial.surface(c,p,shape,radius,if(materialTheme==2 && !liquidBlur && !palette.safeGlass)rawShader ?: shader else shader ?: rawShader,materialTheme,opacity,expansion)
         c.restoreToCount(empty)
-        p.color=Color.argb(opacity,250,250,248);c.drawPath(fill,p)
+        p.color=VolumePalette.alpha(palette.fillColor,opacity);c.drawPath(fill,p)
         if(expansion>.35f){
             liquid.horizontalParticles(c,shape,progress,motionStyle,vis*expansion)
             val iconReveal=((expansion-.35f)/.65f).coerceIn(0f,1f)
             val ia=(opacity*iconReveal*iconReveal*(3f-2f*iconReveal)).toInt()
             val ix=shape.left+h*.54f
             val iconScale=dp(.84f)*(h/dp(58f)).coerceIn(.4f,1f)
-            val light=if(cyan)Color.argb(ia,0,185,215)else Color.argb(ia,242,242,245)
-            val dark=if(cyan)light else Color.argb(ia,72,72,77)
+            val light=VolumePalette.icon(palette,Color.argb(ia,242,242,245))
+            val dark=VolumePalette.filledIcon(palette,ia)
             val e=c.save();c.clipOutPath(fill);speaker.draw(c,ix,cy,iconScale,level,light,audioGlyph);c.restoreToCount(e)
             val f=c.save();c.clipPath(fill);speaker.draw(c,ix,cy,iconScale,level,dark,audioGlyph);c.restoreToCount(f)
         }

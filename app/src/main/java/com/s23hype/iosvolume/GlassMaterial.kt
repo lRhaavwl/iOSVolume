@@ -44,28 +44,31 @@ internal class LiquidMaterial(private val density:Float){
     private val lens by lazy { runCatching{LiquidGlassShader.create()}.onFailure{android.util.Log.w("iOSVolume","Liquid Glass shader compilation failed",it)}.getOrNull() }
     private val radii=FloatArray(4)
     private val style=LiquidGlassStyle(refraction=1.10f,reflection=.35f,rim=.35f,shadow=1.15f)
-    private val volumeStyle=LiquidGlassStyle(refraction=.62f,reflection=.58f,rim=.42f,shadow=.85f)
-    private val heavyStyle=LiquidGlassStyle(refraction=1.14f,reflection=.90f,rim=.65f,shadow=1.15f)
+    private val volumeStyle=LiquidGlassStyle(refraction=.83f,reflection=.70f,rim=.56f,shadow=.92f)
+    private val heavyStyle=LiquidGlassStyle(refraction=1.32f,reflection=1.04f,rim=.78f,shadow=1.20f)
     private var failed=false
     private var refraction=1f
     private var blurGlass=false
+    private var palette=VolumeSettings()
     private var tunedSoft=volumeStyle
     private var tunedHeavy=heavyStyle
     fun configure(settings:VolumeSettings){
+        palette=settings
         val next=settings.refractionPercent.coerceIn(0,200)/100f
         if(refraction!=next){refraction=next;tunedSoft=volumeStyle.copy(refraction=volumeStyle.refraction*next);tunedHeavy=heavyStyle.copy(refraction=heavyStyle.refraction*next)}
         blurGlass=settings.liquidBlur && settings.blurRadiusDp>0
     }
     fun draw(c:Canvas,p:Paint,r:RectF,rad:Float,source:Shader?,opacity:Int,tint:Int=0x3028282a,volumeOptics:Boolean=false,heavy:Boolean=false,softSource:Shader?=null):Boolean{
-        if(source==null)return false
+        if(source==null || (volumeOptics && palette.safeGlass))return false
+        val actualTint=if(volumeOptics)VolumePalette.tint(palette,tint)else tint
         // Refraction is still applied to the softened source; the glass rim stays sharp.
         val opticalSource=if(volumeOptics && blurGlass)softSource ?: source else source
-        if(volumeOptics && fast.draw(c,p,r,rad,opticalSource,opacity,tint,heavy,refraction))return true
+        if(volumeOptics && fast.draw(c,p,r,rad,opticalSource,opacity,actualTint,heavy,refraction))return true
         val shader=lens ?: return false
         if(failed || source==null || !c.isHardwareAccelerated || r.width()<1f || r.height()<1f)return false
         return try{
             radii.fill(rad)
-            LiquidGlassShader.update(shader,r.left,r.top,r.width(),r.height(),radii,tint,if(volumeOptics){if(heavy)tunedHeavy else tunedSoft}else style,density,optical=if(volumeOptics)1f else 0f)
+            LiquidGlassShader.update(shader,r.left,r.top,r.width(),r.height(),radii,actualTint,if(volumeOptics){if(heavy)tunedHeavy else tunedSoft}else style,density,optical=if(volumeOptics)1f else 0f)
             shader.setInputShader("image",opticalSource)
             shader.setInputShader("softImage",opticalSource)
             shader.setFloatUniform("bodySoftness",0f)

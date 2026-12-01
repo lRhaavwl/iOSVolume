@@ -14,15 +14,21 @@ internal class EdgeGlow(private val density:Float){
     private val rect=RectF()
     private val ice=LinearGradient(0f,0f,1f,0f,intArrayOf(0xff60a5ff.toInt(),0xffb0fbff.toInt(),0xff40cfff.toInt(),0xff566bff.toInt()),floatArrayOf(0f,.32f,.68f,1f),Shader.TileMode.CLAMP)
     private val aurora=LinearGradient(0f,0f,1f,0f,intArrayOf(0xff38dafa.toInt(),0xff7377ff.toInt(),0xffd977ff.toInt(),0xfff9a7d8.toInt()),floatArrayOf(0f,.35f,.7f,1f),Shader.TileMode.CLAMP)
+    private var custom:LinearGradient?=null
+    private var customColor=0
     private var style=0
     private var intensity=.65f
     fun configure(settings:VolumeSettings){
         style=settings.glowStyle.coerceIn(0,2)
         intensity=settings.glowIntensity.coerceIn(0,100)/100f
+        if(customColor!=settings.customGlow){
+            customColor=settings.customGlow
+            custom=if(customColor==0)null else LinearGradient(0f,0f,1f,0f,intArrayOf(customColor,0xffeeeeff.toInt(),customColor),floatArrayOf(0f,.45f,1f),Shader.TileMode.CLAMP)
+        }
     }
     private fun begin(r:RectF,horizontal:Boolean,visible:Float,expansion:Float,level:Float,pulse:Float):Float{
         if(style==0 || intensity<=0f || visible<=.003f || r.width()<1f || r.height()<1f)return 0f
-        val shader=if(style==1)ice else aurora
+        val shader=custom ?: if(style==1)ice else aurora
         // Map the gradient along the long axis. Volume shifts its highlights.
         val len=(if(horizontal)r.width() else r.height()).coerceAtLeast(1f)
         val start=-len*.18f*(level.coerceIn(0f,1f)-.5f)

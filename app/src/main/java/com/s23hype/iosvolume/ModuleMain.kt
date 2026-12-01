@@ -417,7 +417,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar)else landscapeSettings(next)
                 val applied=if(mixer!=null) sessionStyle.copy(right=settings.right,height=settings.height,landscapeX=settings.landscapeX,landscapeY=settings.landscapeY) else sessionStyle
                 val moved = applied.right != settings.right || applied.height != settings.height || applied.landscapePositionX!=settings.landscapePositionX || applied.landscapeY!=settings.landscapeY
-                val materialChanged=applied.sliderTheme!=settings.sliderTheme || applied.resolvedMixerTheme!=settings.resolvedMixerTheme || applied.liquidBlur!=settings.liquidBlur || applied.blurRadiusDp!=settings.blurRadiusDp || applied.refractionPercent!=settings.refractionPercent
+                val materialChanged=applied.sliderTheme!=settings.sliderTheme || applied.resolvedMixerTheme!=settings.resolvedMixerTheme || applied.liquidBlur!=settings.liquidBlur || applied.blurRadiusDp!=settings.blurRadiusDp || applied.refractionPercent!=settings.refractionPercent || applied.safeGlass!=settings.safeGlass
                 settings = applied;settingsLoaded=true
                 if (installed) {
                     capsule?.setStyle(settings)
@@ -483,7 +483,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 val target=planned()
                 if(layoutWaitStarted==0L)layoutWaitStarted=SystemClock.uptimeMillis()
                 val exact=kotlin.math.abs(xy[0]-target.left)<=px(8f) && kotlin.math.abs(xy[1]-target.top)<=px(8f)
-                val ready=visibleWindow(root,target) && (exact || SystemClock.uptimeMillis()-layoutWaitStarted>=120L)
+                // Do not accept a displaced OEM window solely because time elapsed.
+                val ready=visibleWindow(root,target) && exact
                 if(!ready)root.postInvalidateOnAnimation()
                 else if(!entranceStarted){
                     entranceStarted=true
@@ -1002,7 +1003,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val morphing=mixer?.isMorphing()==true
             val optical=if(forMixer)appearance.resolvedMixerTheme==2 || (appearance.sliderTheme==2 && morphing) else appearance.sliderTheme==2
             val normalBlur=if(forMixer)appearance.resolvedMixerTheme!=2 || (appearance.sliderTheme!=2 && morphing) else appearance.sliderTheme!=2
-            val needsBlur=normalBlur || (optical && appearance.liquidBlur)
+            val needsBlur=normalBlur || (optical && (appearance.liquidBlur || appearance.safeGlass))
             // Capture enough neighboring pixels for the blur and stronger lens distortion.
             val baseMargin=if(morphing)32f else 18f
             val margin=px(maxOf(baseMargin,if(needsBlur)blurDp*2f else 0f,if(optical)18f*appearance.refractionPercent/100f else 0f))
@@ -1164,7 +1165,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         // Samsung's native entrance translation can be large. Validate the
         // actual drawn view and window size, not its transient screen coordinates.
         val target=planned()
-        if(!visibleWindow(root,target))return
+        if(!visibleWindow(root,target) || kotlin.math.abs(screen[0]-target.left)>px(12f) || kotlin.math.abs(screen[1]-target.top)>px(12f))return
         try {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             window?.setBackgroundBlurRadius(0)

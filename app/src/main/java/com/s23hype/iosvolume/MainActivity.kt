@@ -36,6 +36,11 @@ class MainActivity : Activity() {
     private lateinit var glowChoice:GlassChoice
     private lateinit var glowSlider:SeekBar
     private lateinit var glowLabel:TextView
+    private lateinit var fillButton:Button
+    private lateinit var iconButton:Button
+    private lateinit var tintButton:Button
+    private lateinit var glowButton:Button
+    private lateinit var safeGlass:Switch
     private lateinit var startup: GlassChoice
     private lateinit var barStyle: GlassChoice
     private lateinit var motion: GlassChoice
@@ -120,6 +125,11 @@ class MainActivity : Activity() {
         val y=if(special)settings.landscapeY else settings.height
         if(height.progress!=(y*100).toInt())height.progress=(y*100).toInt()
         cyan.isChecked=settings.cyan
+        safeGlass.isChecked=settings.safeGlass
+        fillButton.text="Bar fill · ${colorLabel(settings.fillColor)}"
+        iconButton.text="Icons · ${if(settings.cyan)"Cyan" else colorLabel(settings.iconColor)}"
+        tintButton.text="Glass tint · ${colorLabel(settings.glassTint)}"
+        glowButton.text="Glow color · ${colorLabel(settings.customGlow)}"
         appsEnabled.isChecked=settings.appVolume
         showTabs.isChecked=settings.showMixerTabs
         showSystem.isChecked=settings.showSystemVolume
@@ -130,6 +140,42 @@ class MainActivity : Activity() {
         chooseApps.text="Choose apps · ${settings.appPackages.size}"
         preview.applySettings(settings,animate)
         updating=false
+    }
+    private fun colorLabel(color:Int):String=if(color==0)"Auto" else String.format(java.util.Locale.US,"#%06X",color and 0xffffff)
+    private fun chooseColor(title:String,current:Int,defaultColor:Int,change:(Int)->Unit){
+        val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(10),dp(18),dp(6))}
+        val sample=View(this).apply{setBackgroundColor(if(current==0)0xfffafaf8.toInt()else current)}
+        layout.addView(sample,LinearLayout.LayoutParams(-1,dp(36)))
+        val field=EditText(this).apply{isSingleLine=true;hint="#RRGGBB";setText(if(current==0)"" else colorLabel(current));inputType=android.text.InputType.TYPE_CLASS_TEXT}
+        layout.addView(field,LinearLayout.LayoutParams(-1,dp(52)))
+        val presets=intArrayOf(0xfffafaf8.toInt(),0xff00b9d7.toInt(),0xff347bff.toInt(),0xffa66aff.toInt(),0xffed75bd.toInt(),0xff32c875.toInt(),0xffff9a35.toInt(),0xfff54852.toInt(),0xff111111.toInt())
+        for(row in presets.toList().chunked(3)){
+            val line=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+            for(color in row){
+                val chip=Button(this).apply{isAllCaps=false;text=colorLabel(color);textSize=10f;setTextColor(if(android.graphics.Color.luminance(color)>.45f)Color.BLACK else Color.WHITE)
+                    background=GradientDrawable().apply{setColor(color);cornerRadius=dp(12).toFloat()}
+                    setOnClickListener{field.setText(colorLabel(color))}
+                }
+                line.addView(chip,LinearLayout.LayoutParams(0,dp(43),1f).apply{setMargins(dp(2),dp(3),dp(2),dp(3))})
+            }
+            layout.addView(line)
+        }
+        layout.addView(Button(this).apply{text="System accent";isAllCaps=false;setOnClickListener{
+            field.setText(colorLabel(getColor(android.R.color.system_accent1_500)))
+        }})
+        field.addTextChangedListener(object:android.text.TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){val raw=s.toString().trim().removePrefix("#");if(raw.length==6)runCatching{sample.setBackgroundColor(Color.parseColor("#"+raw))}}
+            override fun afterTextChanged(s:android.text.Editable?){}
+        })
+        val dialog=android.app.AlertDialog.Builder(this).setTitle(title).setView(layout).setNegativeButton("Cancel",null)
+            .setNeutralButton("Reset"){_,_->change(defaultColor)}.setPositiveButton("Apply",null).create()
+        dialog.setOnShowListener{dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val raw=field.text.toString().trim().removePrefix("#")
+            val color=if(raw.length==6)runCatching{Color.parseColor("#"+raw)}.getOrNull()else null
+            if(color==null)field.error="Enter six hex digits, e.g. #00B9D7" else {change(color);dialog.dismiss()}
+        }}
+        dialog.show()
     }
     private fun pickApps(){
         val intent=android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
@@ -233,6 +279,16 @@ class MainActivity : Activity() {
         optics.addView(blurRadiusSlider,LinearLayout.LayoutParams(-1,dp(44)))
         optics.addView(text("Blur radius applies to Live Blur, Frosted and optional Liquid Glass blur. Higher blur can affect performance. Refraction follows your Soft / Heavy preset.",12f,0xffaab7ca.toInt()))
         optics.addView(action("Reset glass & blur"){update(settings.copy(refractionPercent=100,blurRadiusDp=10,liquidBlur=false))},LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(8)})
+        val colors=section("Colors")
+        fillButton=action("Bar fill"){chooseColor("Bar fill",settings.fillColor,VolumePalette.defaultFill){update(settings.copy(fillColor=it))}}
+        iconButton=action("Icons"){chooseColor("Icon color",settings.iconColor,0){update(settings.copy(iconColor=it,cyan=false))}}
+        tintButton=action("Glass tint"){chooseColor("Liquid Glass tint",settings.glassTint,0){update(settings.copy(glassTint=it))}}
+        glowButton=action("Glow color"){chooseColor("Edge glow color",settings.customGlow,0){update(settings.copy(customGlow=it,glowStyle=if(settings.glowStyle==0 && it!=0)1 else settings.glowStyle))}}
+        listOf(fillButton,iconButton,tintButton,glowButton).forEach{colors.addView(it,LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(5)})}
+        colors.addView(action("Reset colors"){update(settings.copy(fillColor=VolumePalette.defaultFill,iconColor=0,glassTint=0,customGlow=0,cyan=false))},LinearLayout.LayoutParams(-1,dp(44)))
+        safeGlass=Switch(this).apply{text="Glass compatibility mode";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(safeGlass=checked))}}
+        optics.addView(safeGlass,LinearLayout.LayoutParams(-1,dp(48)))
+        optics.addView(text("Use a simpler blurred glass renderer if optical effects are broken on your device.",12f,0xffaab7ca.toInt()))
         val lighting=section("Edge glow")
         glowChoice=GlassChoice(this,listOf("Off","Ice","Aurora")){update(settings.copy(glowStyle=it))}
         lighting.addView(glowChoice,LinearLayout.LayoutParams(-1,dp(46)))
@@ -282,7 +338,7 @@ class MainActivity : Activity() {
         startup=GlassChoice(this,listOf("Thin first","Full first")){update(settings.copy(thinFirst=it==0))}
         behavior.addView(startup,LinearLayout.LayoutParams(-1,dp(45)))
         cyan=Switch(this).apply{
-            text="Cyan speaker icon";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(cyan=checked))}
+            text="Cyan icons (all volume controls)";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(cyan=checked))}
         }
         behavior.addView(cyan,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(5)})
         mediaDuringCalls=Switch(this).apply{
@@ -308,7 +364,7 @@ class MainActivity : Activity() {
         chooseApps=action("Choose apps"){pickApps()}
         apps.addView(chooseApps,LinearLayout.LayoutParams(-1,dp(44)))
         val about=section("About")
-        about.addView(text("0.9.2 · Public Beta",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        about.addView(text("0.9.3 · Public Beta",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
         about.addView(action("Public Beta information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.reviewBeta()},LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
         about.addView(action("Telegram · @s23_hype"){WelcomeFlow.openChannel(this)},LinearLayout.LayoutParams(-1,dp(46)))
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
@@ -577,11 +633,11 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
             val phoneClip=c.save();clip.reset();clip.addRoundRect(phone,radius,radius,Path.Direction.CW);c.clipPath(clip)
             val rad=barH/2f
             edgeGlow.halo(c,capsule,rad,true,demoReveal,expansion,level,abs(stretch).coerceIn(0f,1f))
-            if(settings.sliderTheme!=2 || expansion<.20f || !materialLens.draw(c,p,capsule,rad,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1,softSource=blurredWallpaper)) GlassMaterial.surface(c,p,capsule,rad,if(settings.sliderTheme!=2 || settings.liquidBlur)blurredWallpaper else wallpaper,settings.sliderTheme,255,expansion)
+            if(settings.sliderTheme!=2 || expansion<.20f || !materialLens.draw(c,p,capsule,rad,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1,softSource=blurredWallpaper)) GlassMaterial.surface(c,p,capsule,rad,if(settings.sliderTheme!=2 || settings.liquidBlur || settings.safeGlass)blurredWallpaper else wallpaper,settings.sliderTheme,255,expansion)
             GlassMaterial.edge(c,p,capsule,rad,settings.sliderTheme,(255*expansion).toInt(),resources.displayMetrics.density)
             clip.reset();clip.addRoundRect(capsule,rad,rad,Path.Direction.CW)
-            val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.makeHorizontal(capsule,level,settings.motion),p);if(expansion>.35f)liquid.horizontalParticles(c,capsule,level,settings.motion,expansion)
-            val iconColor=if(settings.cyan)0xff00bed7.toInt()else if(level*barW>barH*.54f)0xff777777.toInt() else Color.WHITE
+            val save=c.save();c.clipPath(clip);p.color=settings.fillColor;c.drawPath(liquid.makeHorizontal(capsule,level,settings.motion),p);if(expansion>.35f)liquid.horizontalParticles(c,capsule,level,settings.motion,expansion)
+            val iconColor=if(level*barW>barH*.54f)VolumePalette.filledIcon(settings,255)else VolumePalette.icon(settings,Color.WHITE)
             if(expansion>.35f){val q=((expansion-.35f)/.65f).coerceIn(0f,1f);val alpha=(255*q*q*(3f-2f*q)).toInt();speaker.draw(c,capsule.left+barH*.54f,capsule.centerY(),barH/58f*.84f,level,(iconColor and 0x00ffffff) or (alpha shl 24))}
             c.restoreToCount(save)
             edgeGlow.rim(c,capsule,rad,true,demoReveal,expansion,level,abs(stretch).coerceIn(0f,1f))
@@ -589,14 +645,14 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
         }
         edgeGlow.halo(c,capsule,barW/2,false,1f,expansion,level,abs(stretch).coerceIn(0f,1f))
         if(settings.sliderTheme!=2 || !materialLens.draw(c,p,capsule,barW/2,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1,softSource=blurredWallpaper))
-            GlassMaterial.surface(c,p,capsule,barW/2,if(settings.sliderTheme!=2 || settings.liquidBlur)blurredWallpaper else wallpaper,settings.sliderTheme,255,expansion)
+            GlassMaterial.surface(c,p,capsule,barW/2,if(settings.sliderTheme!=2 || settings.liquidBlur || settings.safeGlass)blurredWallpaper else wallpaper,settings.sliderTheme,255,expansion)
         GlassMaterial.edge(c,p,capsule,barW/2,settings.sliderTheme,255,resources.displayMetrics.density)
         clip.reset();clip.addRoundRect(capsule,barW/2,barW/2,Path.Direction.CW)
-        val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.make(capsule,level,settings.motion),p)
+        val save=c.save();c.clipPath(clip);p.color=settings.fillColor;c.drawPath(liquid.make(capsule,level,settings.motion),p)
         liquid.particles(c,capsule,level,settings.motion,1f);c.restoreToCount(save)
         edgeGlow.rim(c,capsule,barW/2,false,1f,expansion,level,abs(stretch).coerceIn(0f,1f))
         if(expansion>.35f){
-            val color=if(settings.cyan)0xff00bed7.toInt()else 0xff777777.toInt()
+            val color=VolumePalette.filledIcon(settings,255)
             speaker.draw(c,capsule.centerX(),capsule.bottom-barH*.19f,barW/(if(settings.horizontalBar)40f else 58f)*(if(settings.horizontalBar).68f else .90f),level,color)
         }
     }
