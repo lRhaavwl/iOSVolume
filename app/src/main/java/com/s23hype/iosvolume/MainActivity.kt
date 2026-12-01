@@ -206,10 +206,10 @@ class MainActivity : Activity() {
         animations.addView(motion,LinearLayout.LayoutParams(-1,dp(48)))
         val visibility=section("Mixer controls")
         showTabs=Switch(this).apply{text="System / Apps tabs";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showMixerTabs=checked))}}
-        showSystem=Switch(this).apply{text="System volume slider";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSystemVolume=checked))}}
+        showSystem=Switch(this).apply{text="Horizontal System volume";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSystemVolume=checked))}}
         showModes=Switch(this).apply{text="Sound / Vibrate / Silent";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSoundModes=checked))}}
         listOf(showTabs,showSystem,showModes).forEach{visibility.addView(it,LinearLayout.LayoutParams(-1,dp(49)))}
-        visibility.addView(text("Hiding tabs leaves the System page visible.",12f,0xffaab7ca.toInt()))
+        visibility.addView(text("System volume stays horizontal below the capsules. Hidden controls reduce the panel size.",12f,0xffaab7ca.toInt()))
         val apps=section("Individual app volume")
         appsEnabled=Switch(this).apply{
             text="Enable app volume";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(appVolume=checked))}

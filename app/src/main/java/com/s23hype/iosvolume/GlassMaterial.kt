@@ -40,7 +40,7 @@ internal object GlassMaterial {
 
 /** Each renderer owns a lens so mutable shader uniforms never leak across surfaces. */
 internal class LiquidMaterial(private val density:Float){
-    private val lens=runCatching{LiquidGlassShader.create()}.getOrNull()
+    private val lens=runCatching{LiquidGlassShader.create()}.onFailure{android.util.Log.w("iOSVolume","Liquid Glass shader compilation failed",it)}.getOrNull()
     private val radii=FloatArray(4)
     private val style=LiquidGlassStyle(refraction=1.10f,reflection=.35f,rim=.35f,shadow=1.15f)
     private val volumeStyle=LiquidGlassStyle(refraction=.62f,reflection=.58f,rim=.42f,shadow=.85f)

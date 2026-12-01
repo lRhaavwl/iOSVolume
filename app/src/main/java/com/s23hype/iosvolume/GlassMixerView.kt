@@ -334,36 +334,54 @@ internal class GlassMixerView(
     }
     private fun calculateLayout() {
         val pad=dp(7f)
-        box.set(pad,pad,width-pad,height-pad)
         val inner=dp(12f)
         val gap=dp(9f)
-        val left=box.left+inner
-        val right=box.right-inner
-        tabs.set(box.left+inner,box.top+dp(8f),box.right-inner,box.top+dp(34f))
-        val top=box.top+inner+(if(appEnabled)dp(30f) else 0f)
-        val bottom=box.bottom-inner
-        val compact=height<dp(300f)
-        val modeH=if(showSoundModes)dp(if(compact)44f else 53f) else 0f
-        val systemH=if(showSystemVolume)dp(if(compact)34f else 42f) else 0f
-        val sliderBottom=bottom-modeH-systemH-(if(showSoundModes)gap else 0f)-(if(showSystemVolume)gap else 0f)
         val vertical=if(extraMediaVisible())intArrayOf(0,5,1,2,3)else intArrayOf(0,1,2,3)
         val count=vertical.size
         val spacing=if(count==5)dp(6f) else gap
-        val w=(right-left-spacing*(count-1))/count
-        val sliderTop=if(count==5)top+dp(18f) else top
+        val availableWidth=(width-2*pad-2*inner-spacing*(count-1)).coerceAtLeast(dp(1f))
+        val w=(availableWidth/count).coerceAtMost(dp(58f))
+        // Normal capsule proportions are retained even when optional rows disappear.
+        val desiredH=dp(166f).coerceAtMost(w*3.05f)
+        val tabH=if(appEnabled)dp(30f)else 0f
+        val labelH=if(count==5)dp(18f)else 0f
+        val modeH=if(showSoundModes)dp(53f)else 0f
+        val systemH=if(showSystemVolume)dp(42f)else 0f
+        val footer=modeH+systemH+(if(showSoundModes)gap else 0f)+(if(showSystemVolume)gap else 0f)
+        val availableHeight=(height-2*pad-2*inner-tabH-labelH-footer).coerceAtLeast(dp(1f))
+        val sliderH=desiredH.coerceAtMost(availableHeight)
+        val systemHeight=2*inner+tabH+labelH+sliderH+footer
+        // Apps needs room for its labels and paging buttons; keep its own compact
+        // bounds, and animate between the two panel sizes with the existing tab blend.
+        val appsHeight=if(appEnabled)(dp(64f)+desiredH+dp(65f)).coerceAtMost(height-2*pad)else systemHeight
+        val panelH=mix(systemHeight,appsHeight,pageBlend.coerceIn(0f,1f)).coerceAtMost(height-2*pad)
+        val panelW=(2*inner+w*count+spacing*(count-1)).coerceAtMost(width-2*pad)
+        val leftEdge=if(this.right)width-pad-panelW else pad
+        val topEdge=pad
+        box.set(leftEdge,topEdge,leftEdge+panelW,topEdge+panelH)
+        val left=box.left+inner
+        val right=box.right-inner
+        tabs.set(left,box.top+dp(8f),right,box.top+dp(34f))
+        val top=box.top+inner+tabH+labelH
+        val sliderBottom=top+sliderH
         rows[5].setEmpty();tracks[5].setEmpty()
         for((slot,i) in vertical.withIndex()){
             val x=left+(if(this.right)count-1-slot else slot)*(w+spacing)
-            rows[i].set(x,sliderTop,x+w,sliderBottom)
+            rows[i].set(x,top,x+w,sliderBottom)
             tracks[i].set(rows[i])
         }
+        var cursor=sliderBottom
         if(showSystemVolume){
-            rows[4].set(left,sliderBottom+gap,right,sliderBottom+gap+systemH)
-            tracks[4].set(left+dp(39f),rows[4].top+dp(23f),right-dp(4f),rows[4].bottom-dp(4f))
+            cursor+=gap
+            rows[4].set(left,cursor,right,cursor+systemH)
+            tracks[4].set(left+dp(39f),cursor+dp(23f),right-dp(4f),cursor+systemH-dp(4f))
+            cursor+=systemH
         }else{rows[4].setEmpty();tracks[4].setEmpty()}
-        if(showSoundModes)modeRow.set(left,bottom-modeH,right,bottom)else modeRow.setEmpty()
+        if(showSoundModes){
+            cursor+=gap;modeRow.set(left,cursor,right,cursor+modeH)
+        }else modeRow.setEmpty()
         val cellW=modeRow.width()/3f
-        for(i in 0..2) {
+        for(i in 0..2){
             val x=modeRow.left+i*cellW
             modeCells[i].set(x,modeRow.top,x+cellW,modeRow.bottom)
         }
@@ -513,10 +531,10 @@ internal class GlassMixerView(
                 drawIcon(c,4,r.left+dp(17f),r.centerY(),Color.argb(alpha,240,240,243),.95f)
                 text.textAlign=Paint.Align.LEFT;text.textSize=dp(12f);text.color=Color.argb(alpha,245,245,247)
                 c.drawText("System",tr.left,r.top+dp(18f),text)
-                drawSliderMaterial(c,p,tr,tr.height()/2,alpha,null)
+                drawSliderMaterial(c,p,tr,tr.height()/2,alpha,trackLenses[4])
                 GlassMaterial.edge(c,p,tr,tr.height()/2,materialTheme,alpha,d)
                 val clipped=c.save();path.reset();path.addRoundRect(tr,tr.height()/2,tr.height()/2,Path.Direction.CW);c.clipPath(path)
-                p.color=Color.argb(alpha,250,250,248);c.drawRect(tr.left,tr.top,tr.left+tr.width()*f,tr.bottom,p)
+                p.color=Color.argb(alpha,250,250,248);if(f>.001f)c.drawRoundRect(tr.left,tr.top,tr.left+tr.width()*f,tr.bottom,tr.height()/2,tr.height()/2,p)
                 c.restoreToCount(clipped)
             }
         }
@@ -617,6 +635,7 @@ internal class GlassMixerView(
     fun handle(e:MotionEvent) {
         activity()
         if(returning || progress<.94f) return
+        calculateLayout()
         if(e.actionMasked==MotionEvent.ACTION_DOWN && !box.contains(e.x,e.y)){close();return}
         if(e.actionMasked==MotionEvent.ACTION_DOWN)tabPressed=appEnabled && tabs.contains(e.x,e.y)
         if(tabPressed){
