@@ -181,7 +181,7 @@ class MainActivity : Activity() {
         for(i in 0..2){
             val label=text(names[i],12f,0xffbdcadb.toInt(),true);labels.add(label)
             layout.addView(label,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
-            val bar=SeekBar(this).apply{max=if(i==0)359 else 100;contentDescription=names[i];progressTintList=ColorStateList.valueOf(0xff90b8ff.toInt());thumbTintList=ColorStateList.valueOf(Color.WHITE)}
+            val bar=GlassSeekBar(this).apply{max=if(i==0)359 else 100;contentDescription=names[i];hueTrack=i==0}
             bars.add(bar);layout.addView(bar,LinearLayout.LayoutParams(-1,dp(34)))
             bar.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
                 override fun onProgressChanged(view:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser && !editing){hsv[i]=if(i==0)progress.toFloat()else progress/100f;chosen=Color.HSVToColor(hsv);redraw()}}
@@ -324,7 +324,7 @@ class MainActivity : Activity() {
         val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(12),dp(12),dp(12),dp(17));background=shape(0xff151b27.toInt(),28,0xff2a3547.toInt())}
         header.addView(DepthEmblem(this,0),LinearLayout.LayoutParams(-1,dp(108)))
         header.addView(text("Make it yours",29f,Color.WHITE,true).apply{gravity=Gravity.CENTER;letterSpacing=-.035f})
-        header.addView(text("Public Beta 0.9.4  ·  s23_hype",12f,0xffa4b3cc.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
+        header.addView(text("Public Beta 0.9.5  ·  s23_hype",12f,0xffa4b3cc.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
         body.addView(header,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         hero=header
         menu=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -349,9 +349,8 @@ class MainActivity : Activity() {
         val optics=section("Glass & blur customization")
         refractionLabel=text("Refraction",13f,0xffc7d1df.toInt())
         optics.addView(refractionLabel)
-        fun tuningSlider(maximum:Int,description:String,change:(Int)->Unit)=SeekBar(this).apply{
+        fun tuningSlider(maximum:Int,description:String,change:(Int)->Unit)=GlassSeekBar(this).apply{
             max=maximum;contentDescription=description
-            progressTintList=ColorStateList.valueOf(0xffd8e6ff.toInt());thumbTintList=ColorStateList.valueOf(Color.WHITE)
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
                 override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser && !updating)change(progress)}
                 override fun onStartTrackingTouch(bar:SeekBar?){}
@@ -400,9 +399,8 @@ class MainActivity : Activity() {
         position.addView(landscapeSide,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(12)})
         landscapeXLabel=text("Horizontal position",13f,0xffc7d1df.toInt())
         position.addView(landscapeXLabel,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
-        landscapeX=SeekBar(this).apply{
+        landscapeX=GlassSeekBar(this).apply{
             max=100;contentDescription="Landscape horizontal position"
-            progressTintList=ColorStateList.valueOf(0xffd8e6ff.toInt());thumbTintList=ColorStateList.valueOf(Color.WHITE)
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
                 override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser&&!updating)update(settings.copy(landscapeX=progress/100f),false)}
                 override fun onStartTrackingTouch(bar:SeekBar?){}
@@ -411,10 +409,8 @@ class MainActivity : Activity() {
         }
         position.addView(landscapeX,LinearLayout.LayoutParams(-1,dp(40)))
         position.addView(text("Vertical position",13f,0xffc7d1df.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
-        height=SeekBar(this).apply{
+        height=GlassSeekBar(this).apply{
             max=100;contentDescription="Vertical position"
-            progressTintList=ColorStateList.valueOf(0xffd8e6ff.toInt())
-            thumbTintList=ColorStateList.valueOf(Color.WHITE)
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
                 override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser&&!updating)update(if(settings.horizontalBar)settings.copy(landscapeY=progress/100f)else settings.copy(height=progress/100f),false)}
                 override fun onStartTrackingTouch(bar:SeekBar?){}
@@ -457,7 +453,7 @@ class MainActivity : Activity() {
         chooseApps=action("Choose apps"){pickApps()}
         apps.addView(chooseApps,LinearLayout.LayoutParams(-1,dp(44)))
         val about=section("About")
-        about.addView(text("0.9.4 · Public Beta",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        about.addView(text("0.9.5 · Public Beta",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
         about.addView(action("Public Beta information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.reviewBeta()},LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
         about.addView(action("Telegram · @s23_hype"){WelcomeFlow.openChannel(this)},LinearLayout.LayoutParams(-1,dp(46)))
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
@@ -797,7 +793,7 @@ private class SettingsGlassDrawable(private val owner:View,private val radiusDp:
             p.color=Color.argb(if(mode==0)30 else 20,190,205,225)
             canvas.drawRoundRect(r,rad,rad,p)
         }
-        p.style=Paint.Style.STROKE;p.strokeWidth=.75f*density;p.color=0x284f637f;c.drawRoundRect(r,rad,rad,p);p.style=Paint.Style.FILL
+        p.style=Paint.Style.STROKE;p.strokeWidth=.75f*density;p.color=0x284f637f;canvas.drawRoundRect(r,rad,rad,p);p.style=Paint.Style.FILL
     }
     override fun setAlpha(alpha:Int){}
     override fun setColorFilter(filter:ColorFilter?){}
