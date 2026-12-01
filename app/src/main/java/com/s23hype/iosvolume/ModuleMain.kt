@@ -227,7 +227,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 if(!closed && stream==activeAudioStream) {
                     routeIcon=icon
                     capsule?.setAudioGlyph(icon,VolumeRoute.isCall(stream))
-                    mixer?.setAudioGlyph(icon)
+                    if(VolumeRoute.mixerPrimary(stream))mixer?.setAudioGlyph(icon)
                 }
             }
         }
@@ -240,11 +240,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val minimum=runCatching {audio.getStreamMinVolume(stream)}.getOrDefault(if(VolumeRoute.isCall(stream))1 else 0)
         activeAudioStream=stream;maxVolume=max;minVolume=minimum.coerceIn(0,max)
         lastObserved=-1;routeAt=0L
-        routeIcon=when {stream==VolumeRoute.SCO -> AudioGlyph.BLUETOOTH;VolumeRoute.isCall(stream) -> AudioGlyph.PHONE;else -> AudioGlyph.SPEAKER}
+        routeIcon=VolumeRoute.defaultIcon(stream)
         capsule?.cancelGesture()
         capsule?.setAudioGlyph(routeIcon,VolumeRoute.isCall(stream))
-        mixer?.setPrimaryStream(stream)
-        mixer?.setAudioGlyph(routeIcon)
+        if(VolumeRoute.mixerPrimary(stream)){
+            mixer?.setPrimaryStream(stream);mixer?.setAudioGlyph(routeIcon)
+        }
         refreshRoute(true)
         return true
     }
@@ -695,8 +696,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val root=decor ?: return
         val old=capsule ?: return
         try {
+            val primary=if(VolumeRoute.mixerPrimary(activeAudioStream))activeAudioStream else AudioManager.STREAM_MUSIC
             val view=GlassMixerView(dialog.context,audio,if(settings.horizontalBar)settings.landscapePositionX>.5f else settings.right,settings.cyan,
-                { touchMixerTimeout() },{ closeMixer() },settings.motion,activeAudioStream,settings)
+                { touchMixerTimeout() },{ closeMixer() },settings.motion,primary,settings)
             val source=old.currentShape()
             val oldXY=IntArray(2);old.getLocationOnScreen(oldXY)
             mixer=view; mixerClosing=false; ignoreOpeningTouch=fromTouch
@@ -706,7 +708,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val actual=IntArray(2);root.getLocationOnScreen(actual)
             source.offset((oldXY[0]-(if(stableSurface)actual[0]else target.left)).toFloat(),(oldXY[1]-(if(stableSurface)actual[1]else target.top)).toFloat())
             view.setOrigin(source,old.displayedLevel())
-            view.setAudioGlyph(routeIcon)
+            view.setAudioGlyph(if(primary==activeAudioStream)routeIcon else AudioGlyph.SPEAKER)
             // A capsule-sized capture cannot cover the expanded mixer. Let the
             // first mixer capture replace it; during the morph only reuse pixels
             // that actually exist in the previous crop.
@@ -881,7 +883,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val isLocked=locked()
         if(!VolumeRoute.supported(panelStream()) || (isLocked && !settings.lockscreenBar))return false
         // The lock-screen active stream may be valid before panelState arrives.
-        if(!isLocked && panel.field("panelState")==null && latestState==null)return false
+        if(!isLocked && panel.field("panelState")==null && latestState==null && (panel.field("activeStream") as? Int)!=panelStream())return false
         if(hasUnsupportedPanelState())return false
         return supportedWindow()
     }
@@ -981,8 +983,16 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(panelStream()!=activeAudioStream)return
         val level = (value.coerceIn(0f, 1f) * maxVolume + .5f).toInt().coerceIn(minVolume,maxVolume)
         if (lastObserved != level) {
-            lastObserved = level
-            audio.setStreamVolume(activeAudioStream, level, 0)
+            try {
+                // Leave ringer/DND policy enforcement to AudioManager; never request another stock UI.
+                audio.setStreamVolume(activeAudioStream, level, 0)
+                lastObserved=audio.getStreamVolume(activeAudioStream)
+                capsule?.setVolume(lastObserved.toFloat()/maxVolume)
+            }catch(e:SecurityException){
+                Log.w("iOSVolume","Volume adjustment denied by system policy",e)
+                lastObserved=audio.getStreamVolume(activeAudioStream)
+                capsule?.setVolume(lastObserved.toFloat()/maxVolume)
+            }
         }
     }
     private fun planned(forceCapsule:Boolean=false): Rect {

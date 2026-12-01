@@ -4,11 +4,20 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 
-internal enum class AudioGlyph { SPEAKER, HEADPHONES, PHONE, BLUETOOTH }
+internal enum class AudioGlyph { SPEAKER, HEADPHONES, PHONE, BLUETOOTH, BELL, ALARM, NOTIFICATION, SYSTEM }
 
 internal object VolumeRoute {
     const val SCO = 6
-    fun supported(stream:Int)=stream==AudioManager.STREAM_MUSIC || isCall(stream)
+    fun mixerPrimary(stream:Int)=stream==AudioManager.STREAM_MUSIC || isCall(stream)
+    fun supported(stream:Int)=mixerPrimary(stream) || stream==AudioManager.STREAM_RING || stream==AudioManager.STREAM_ALARM || stream==AudioManager.STREAM_NOTIFICATION || stream==AudioManager.STREAM_SYSTEM
+    fun defaultIcon(stream:Int)=when(stream){
+        AudioManager.STREAM_RING->AudioGlyph.BELL
+        AudioManager.STREAM_ALARM->AudioGlyph.ALARM
+        AudioManager.STREAM_NOTIFICATION->AudioGlyph.NOTIFICATION
+        AudioManager.STREAM_SYSTEM->AudioGlyph.SYSTEM
+        SCO->AudioGlyph.BLUETOOTH
+        else->if(isCall(stream))AudioGlyph.PHONE else AudioGlyph.SPEAKER
+    }
     fun isCall(stream:Int)=stream==AudioManager.STREAM_VOICE_CALL || stream==SCO
     private val media=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
     private val voice=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
@@ -17,7 +26,8 @@ internal object VolumeRoute {
     }
     fun icon(audio:AudioManager,stream:Int):AudioGlyph {
         val call=isCall(stream)
-        val fallback=if(call) AudioGlyph.PHONE else AudioGlyph.SPEAKER
+        val fallback=defaultIcon(stream)
+        if(!mixerPrimary(stream))return fallback
         val devices=runCatching {
             if(call) listOfNotNull(audio.communicationDevice).ifEmpty{audio.getAudioDevicesForAttributes(voice)}
             else audio.getAudioDevicesForAttributes(media)

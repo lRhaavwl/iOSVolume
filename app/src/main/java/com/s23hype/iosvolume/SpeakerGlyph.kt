@@ -27,6 +27,25 @@ internal class SpeakerGlyph {
             }
             AudioGlyph.PHONE -> {p.style=Paint.Style.FILL;c.drawPath(handset,p)}
             AudioGlyph.BLUETOOTH -> {c.drawLine(0f,-12f,0f,12f,p);c.drawLine(0f,-12f,7f,-5f,p);c.drawLine(7f,-5f,-7f,7f,p);c.drawLine(-7f,-7f,7f,5f,p);c.drawLine(7f,5f,0f,12f,p)}
+            AudioGlyph.BELL -> {
+                c.drawArc(-7f,-10f,7f,4f,180f,180f,false,p)
+                c.drawLine(-7f,-3f,-7f,4f,p);c.drawLine(7f,-3f,7f,4f,p)
+                c.drawLine(-7f,4f,-10f,8f,p);c.drawLine(7f,4f,10f,8f,p)
+                c.drawLine(-10f,8f,10f,8f,p);c.drawLine(-2f,11f,2f,11f,p)
+            }
+            AudioGlyph.ALARM -> {
+                c.drawCircle(0f,0f,8f,p);c.drawLine(0f,-5f,0f,0f,p);c.drawLine(0f,0f,4f,3f,p)
+                c.drawLine(-10f,-8f,-6f,-12f,p);c.drawLine(6f,-12f,10f,-8f,p)
+                c.drawLine(-5f,7f,-7f,11f,p);c.drawLine(5f,7f,7f,11f,p)
+            }
+            AudioGlyph.NOTIFICATION -> {
+                c.drawRoundRect(-10f,-8f,10f,6f,4f,4f,p)
+                c.drawLine(-5f,6f,-7f,11f,p);c.drawLine(-7f,11f,1f,6f,p)
+            }
+            AudioGlyph.SYSTEM -> {
+                for(i in 0..2){val yy=-7f+i*7f;c.drawLine(-10f,yy,10f,yy,p)
+                    val xx=if(i==1)4f else -3f;p.style=Paint.Style.FILL;c.drawCircle(xx,yy,3f,p);p.style=Paint.Style.STROKE}
+            }
             else -> Unit
         }
         c.restoreToCount(save)

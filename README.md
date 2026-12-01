@@ -1,4 +1,4 @@
-# iOSVolume — 0.9.8 Public Beta
+# iOSVolume — 0.9.9 Public Beta
 
 Experimental Samsung SystemUI LSPosed module by [s23_hype](https://t.me/s23_hype).
 
@@ -23,3 +23,5 @@ Advanced optical controls: reflection, rim brightness, shadow depth and tint str
 Lock-screen capsule (enabled by default, configurable): uses Samsung's existing volume window and does not sample the lock screen or expose the expanded mixer while locked. Protected or unsupported OEM panels retain the stock fallback.
 
 Lock-screen layout follows the native Samsung window position and policy, with a bounded initialization wait and diagnostic fallback logs.
+
+Expanded capsule stream support: ringtone, alarm, notification and system volumes, alongside media and calls. System ringer and DND policy remain authoritative.

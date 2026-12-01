@@ -267,7 +267,7 @@ internal class GlassMixerView(
         contentDescription="Sound mixer: "+names.filterIndexed{i,_->visibleStream(i)}.joinToString(", ")
     }
     fun setPrimaryStream(stream:Int){
-        if(!VolumeRoute.supported(stream) || streams[0]==stream)return
+        if(!VolumeRoute.mixerPrimary(stream) || streams[0]==stream)return
         val max=runCatching{audio.getStreamMaxVolume(stream)}.getOrDefault(0)
         if(max<=0)return
         if(active==0)active=-1
