@@ -43,16 +43,18 @@ internal class LiquidMaterial(private val density:Float){
     private val lens=runCatching{LiquidGlassShader.create()}.getOrNull()
     private val radii=FloatArray(4)
     private val style=LiquidGlassStyle(refraction=1.10f,reflection=.35f,rim=.35f,shadow=1.15f)
-    private val volumeStyle=LiquidGlassStyle(refraction=.38f,reflection=.40f,rim=.40f,shadow=.75f)
-    private val heavyStyle=LiquidGlassStyle(refraction=.82f,reflection=.72f,rim=.58f,shadow=.95f)
+    private val volumeStyle=LiquidGlassStyle(refraction=.62f,reflection=.58f,rim=.42f,shadow=.85f)
+    private val heavyStyle=LiquidGlassStyle(refraction=1.14f,reflection=.90f,rim=.65f,shadow=1.15f)
     private var failed=false
-    fun draw(c:Canvas,p:Paint,r:RectF,rad:Float,source:Shader?,opacity:Int,tint:Int=0x3028282a,volumeOptics:Boolean=false,heavy:Boolean=false):Boolean{
+    fun draw(c:Canvas,p:Paint,r:RectF,rad:Float,source:Shader?,opacity:Int,tint:Int=0x3028282a,volumeOptics:Boolean=false,heavy:Boolean=false,softSource:Shader?=null):Boolean{
         val shader=lens ?: return false
         if(failed || source==null || !c.isHardwareAccelerated || r.width()<1f || r.height()<1f)return false
         return try{
             radii.fill(rad)
             LiquidGlassShader.update(shader,r.left,r.top,r.width(),r.height(),radii,tint,if(volumeOptics){if(heavy)heavyStyle else volumeStyle}else style,density,optical=if(volumeOptics)1f else 0f)
             shader.setInputShader("image",source)
+            shader.setInputShader("softImage",softSource ?: source)
+            shader.setFloatUniform("bodySoftness",if(!volumeOptics)0f else if(heavy).48f else .70f)
             p.style=Paint.Style.FILL;p.color=Color.WHITE;p.shader=shader;p.alpha=opacity.coerceIn(0,255)
             c.drawRoundRect(r,rad,rad,p);true
         }catch(e:Throwable){failed=true;android.util.Log.w("iOSVolume","Liquid material fallback",e);false}

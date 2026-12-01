@@ -572,8 +572,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             main.postDelayed(postMixerDismiss,delay)
         }
     }
-    private fun mixerAllowed() = VolumeRoute.supported(activeAudioStream) && !keyguard.isKeyguardLocked &&
-        dialog.context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+    private fun supportedWindow():Boolean{
+        val bounds=(dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+        return bounds.width()>=px(245f) && bounds.height()>=px(250f)
+    }
+    private fun mixerAllowed() = VolumeRoute.supported(activeAudioStream) && !keyguard.isKeyguardLocked && supportedWindow()
     fun ownsDismissAnimation():Boolean=installed && !closed
     fun keepMixerOpen(): Boolean = !closed && !closing &&
         (if(mixer!=null) mixerAllowed() && SystemClock.uptimeMillis()<mixerDeadline else ownDismissAfterMixer && mediaOnly())
@@ -759,7 +762,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val active=panelStream()
         if(!VolumeRoute.supported(active) || keyguard.isKeyguardLocked)return false
         if(state.call("isExpanded")==true || state.call("isDualAudio")==true || panel.field("isDualViewEnabled")==true || panel.field("isLockscreen")==true)return false
-        return dialog.context.resources.configuration.orientation==Configuration.ORIENTATION_PORTRAIT
+        return supportedWindow()
     }
     fun begin() {
         startedAt = SystemClock.uptimeMillis()
@@ -859,8 +862,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val top = bounds.top + (minY+(maxY-minY)*settings.height).toInt()
         val left = if (settings.right) bounds.right-px(100f) else bounds.left
         if(forceCapsule || (!stableSurface && (mixer==null || restoringCapsule))) return Rect(left, top, left+px(100f), top+px(230f))
-        val mw=(bounds.width()*.76f).toInt().coerceAtLeast(px(245f)).coerceAtMost(bounds.width())
-        val mh=(bounds.height()*.38f).toInt().coerceIn(px(280f).coerceAtMost(bounds.height()),px(350f).coerceAtMost(bounds.height()))
+        val landscape=bounds.width()>bounds.height()
+        val mw=if(landscape)px(340f).coerceAtMost(bounds.width())else (bounds.width()*.76f).toInt().coerceAtLeast(px(245f)).coerceAtMost(bounds.width())
+        val mh=if(landscape)(bounds.height()-px(12f)).coerceIn(px(230f),px(350f))else (bounds.height()*.38f).toInt().coerceIn(px(280f).coerceAtMost(bounds.height()),px(350f).coerceAtMost(bounds.height()))
         val mx=if(settings.right) bounds.right-mw else bounds.left
         val my=(top-px(24f)).coerceIn(bounds.top,(bounds.bottom-mh).coerceAtLeast(bounds.top))
         return Rect(mx,my,mx+mw,my+mh)
@@ -972,7 +976,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         minVolume=runCatching{audio.getStreamMinVolume(activeAudioStream)}.getOrDefault(if(VolumeRoute.isCall(activeAudioStream))1 else 0).coerceIn(0,maxVolume)
         val initialVolume = volume()
         lastObserved = audio.getStreamVolume(activeAudioStream)
-        val v = CapsuleView(dialog.context, initialVolume, ::adjust, ::close, ::confirmFrame)
+        val v = CapsuleView(dialog.context, initialVolume, ::adjust, { if(closing && dialog.isShowing)dialog.dismiss() else close() }, ::confirmFrame)
         v.setStyle(settings)
         v.setAudioGlyph(routeIcon,VolumeRoute.isCall(activeAudioStream))
         refreshRoute(true)
@@ -1087,6 +1091,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun pinWindow() {
         val w=window ?: return
         val root=decor ?: return
+        if(stableSurface)layoutCapsule()
         // Samsung can rewrite window flags/position on state changes and during dismiss.
         // Keep the custom window in the chosen location and keep native blur disabled.
         root.translationX=0f; root.translationY=0f; root.scaleX=1f; root.scaleY=1f

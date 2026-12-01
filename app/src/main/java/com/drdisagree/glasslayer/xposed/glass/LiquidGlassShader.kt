@@ -13,6 +13,8 @@ object LiquidGlassShader {
 
     private const val SOURCE = """
         uniform shader image;
+        uniform shader softImage;
+        uniform float bodySoftness;
         uniform float2 origin;
         uniform float2 size;
         uniform float4 radii;
@@ -85,7 +87,7 @@ object LiquidGlassShader {
                 else normal = b.x > b.y ? float2(s.x, 0.0) : float2(0.0, s.y);
             }
             float band = clamp(1.0 + d / max(edge, 1.0), 0.0, 1.0);
-            float bend = mix(band * band * band, band * band * band * (4.0 - 3.0 * band), optical);
+            float bend = mix(band * band * band, band * band * (3.0 - 2.0 * band), optical);
             float2 offset = -normal * refraction * bend;
             float rimBand = smoothstep(-rimWidth, 0.0, d);
             float light = clamp(dot(normal, lightDir), 0.0, 1.0);
@@ -118,12 +120,23 @@ object LiquidGlassShader {
                 color.r = mix(color.r, softened.r, half(dispersion * band));
                 color.b = mix(color.b, softened.b, half(dispersion * band));
             }
+            // Diffused glass body, with sharper optical refraction only around the bevel.
+            if (optical > 0.5) {
+                half4 body = softImage.eval(coord + offset * 0.45);
+                color = mix(color, body, half(bodySoftness * (1.0 - 0.72 * bend)));
+            }
             half luma = dot(color.rgb, half3(0.2126, 0.7152, 0.0722));
             color.rgb = clamp(mix(half3(luma), color.rgb, half(saturation)), 0.0, 1.0);
             color.rgb = mix(color.rgb, half3(dim.rgb), half(dim.a));
 
             half lit = half(clamp(rim * rimBand * (0.18 + 0.5 * light) + reflection * bend * 0.12 * light, 0.0, 1.0));
             half dark = half(clamp(shadow * bend * 0.06 * shade, 0.0, 1.0));
+            if (optical > 0.5) {
+                float bevel = smoothstep(0.04, 0.58, band) * (1.0 - smoothstep(0.74, 1.0, band));
+                float grazing = pow(clamp(abs(dot(normal, lightDir)), 0.0, 1.0), 3.0);
+                lit += half(reflection * bevel * (0.025 + 0.13 * grazing));
+                dark += half(shadow * bevel * 0.10 * shade);
+            }
             color.rgb += half3(lit);
             color.rgb -= half3(dark * color.a);
             color.a = clamp(max(color.a, lit + dark), 0.0, 1.0);
@@ -133,7 +146,11 @@ object LiquidGlassShader {
         }
     """
 
-    fun create(): RuntimeShader = RuntimeShader(SOURCE)
+    fun create(): RuntimeShader = RuntimeShader(SOURCE).apply {
+        // Legacy callers keep their old behavior; optical callers bind a paired blur.
+        setInputShader("softImage", android.graphics.LinearGradient(0f,0f,1f,1f,Color.BLACK,Color.BLACK,android.graphics.Shader.TileMode.CLAMP))
+        setFloatUniform("bodySoftness",0f)
+    }
 
     fun join(shader: RuntimeShader, join: GlassJoin, offset: Float, scale: Float) {
         val rect = join.rect
@@ -169,7 +186,7 @@ object LiquidGlassShader {
         shader.setFloatUniform("lightDir", lightX, lightY)
         val optics=optical.coerceIn(0f,1f)
         shader.setFloatUniform("optical",optics)
-        val base = if(optics>.5f) (minOf(width,height)*.19f).coerceAtMost(22f*resolution) else (minOf(width,height)*REFRACTION_RATIO).coerceAtMost(MAX_EDGE_PX*resolution)
+        val base = if(optics>.5f) (minOf(width,height)*.27f).coerceAtMost(29f*resolution) else (minOf(width,height)*REFRACTION_RATIO).coerceAtMost(MAX_EDGE_PX*resolution)
         shader.setFloatUniform("origin", originX, originY)
         shader.setFloatUniform("size", width, height)
         val topLeft = radii[0].coerceAtLeast(0f)

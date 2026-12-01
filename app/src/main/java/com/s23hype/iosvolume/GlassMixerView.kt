@@ -170,7 +170,29 @@ internal class GlassMixerView(
     private var showSystemVolume=appSettings.showSystemVolume
     private var showSoundModes=appSettings.showSoundModes
     private var allowMediaDuringCalls=appSettings.mediaDuringCalls
-    private fun extraMediaVisible()=allowMediaDuringCalls && VolumeRoute.isCall(streams[0]) && maxima[5]>0
+    private var callPairVisible=false
+    private fun extraMediaVisible()=callPairVisible
+    private fun syncCallPair():Boolean{
+        val mode=runCatching{audio.mode}.getOrDefault(AudioManager.MODE_NORMAL)
+        val inCall=VolumeRoute.isCall(streams[0]) || mode==AudioManager.MODE_IN_CALL || mode==AudioManager.MODE_IN_COMMUNICATION
+        val was=callPairVisible
+        val next=if(VolumeRoute.isCall(streams[0]))AudioManager.STREAM_MUSIC else AudioManager.STREAM_VOICE_CALL
+        val max=if(allowMediaDuringCalls && inCall)runCatching{audio.getStreamMaxVolume(next)}.getOrDefault(0)else 0
+        callPairVisible=allowMediaDuringCalls && inCall && max>0
+        val changed=was!=callPairVisible || (callPairVisible && streams[5]!=next)
+        if(changed){
+            if(active==5){active=-1;lastWritten=-1;lastTouchFraction=Float.NaN}
+            if(callPairVisible){
+                streams[5]=next;names[5]=if(VolumeRoute.isCall(next))"Call" else "Media";maxima[5]=max
+                minima[5]=runCatching{audio.getStreamMinVolume(next)}.getOrDefault(0).coerceIn(0,max)
+                val value=(runCatching{audio.getStreamVolume(next)}.getOrDefault(minima[5]).toFloat()/max).coerceIn(0f,1f)
+                levels[5]=value;drawn[5]=value;liquid[5].reset(value)
+                stretch[5]=0f;stretchTarget[5]=0f;stretchVelocity[5]=0f;stretchUntil[5]=0L
+            }
+            updateDescription();invalidate()
+        }
+        return changed
+    }
     private fun visibleStream(i:Int)=when(i){4->showSystemVolume;5->extraMediaVisible();else->true}
     private var appEnabled=appSettings.appVolume && appSettings.showMixerTabs
     private var returning=false
@@ -255,7 +277,7 @@ internal class GlassMixerView(
         if(disposed || (!force && now-lastRead<64L)) return
         lastRead=now
         if(appsOpen)appPage.refresh()
-        var dirty=false
+        var dirty=syncCallPair()
         val mode=runCatching { audio.ringerMode }.getOrDefault(ringerMode)
         if(mode!=ringerMode){ringerMode=mode;dirty=true}
         if(!modeInitialized) {
@@ -291,13 +313,13 @@ internal class GlassMixerView(
         active=-1;modePress=-1;tabPressed=false
         pageAnimator?.cancel();returnPageBlend=pageBlend;returning=true;returnStart=progress.coerceAtLeast(.001f)
         appPage.show(false)
-        animateTo(0f,570L,false,done)
+        animateTo(0f,360L,false,done)
     }
     private fun animateTo(to:Float,ms:Long,opening:Boolean,done:(()->Unit)?) {
         animator?.removeAllListeners(); animator?.cancel()
         animator=ValueAnimator.ofFloat(progress,to).apply {
             duration=ms
-            interpolator=if(opening) android.view.animation.PathInterpolator(.22f,.65f,.24f,1f) else android.view.animation.PathInterpolator(.32f,.04f,.22f,1f)
+            interpolator=if(opening) android.view.animation.PathInterpolator(.22f,.65f,.24f,1f) else android.view.animation.PathInterpolator(.24f,.62f,.30f,1f)
             addUpdateListener { progress=it.animatedValue as Float; glassSurface.postInvalidateOnAnimation(); postInvalidateOnAnimation() }
             if(done!=null) addListener(object:android.animation.AnimatorListenerAdapter(){
                 override fun onAnimationEnd(animation:android.animation.Animator) { if(!disposed) done() }
@@ -320,8 +342,9 @@ internal class GlassMixerView(
         tabs.set(box.left+inner,box.top+dp(8f),box.right-inner,box.top+dp(34f))
         val top=box.top+inner+(if(appEnabled)dp(30f) else 0f)
         val bottom=box.bottom-inner
-        val modeH=if(showSoundModes)dp(53f) else 0f
-        val systemH=if(showSystemVolume)dp(42f) else 0f
+        val compact=height<dp(300f)
+        val modeH=if(showSoundModes)dp(if(compact)44f else 53f) else 0f
+        val systemH=if(showSystemVolume)dp(if(compact)34f else 42f) else 0f
         val sliderBottom=bottom-modeH-systemH-(if(showSoundModes)gap else 0f)-(if(showSystemVolume)gap else 0f)
         val vertical=if(extraMediaVisible())intArrayOf(0,5,1,2,3)else intArrayOf(0,1,2,3)
         val count=vertical.size
@@ -361,7 +384,7 @@ internal class GlassMixerView(
     private fun drawSliderMaterial(c:Canvas,paint:Paint,r:RectF,rad:Float,opacity:Int,lens:LiquidMaterial?){
         val alpha=opacity.coerceIn(0,255)
         if(alpha==0 || r.isEmpty)return
-        val optical=materialTheme==2 && lens?.draw(c,paint,r,rad,backdrop ?: blurredBackdrop,alpha,0x242b3442,volumeOptics=true,heavy=heavyGlass)==true
+        val optical=materialTheme==2 && lens?.draw(c,paint,r,rad,backdrop ?: blurredBackdrop,alpha,0x3a182231,volumeOptics=true,heavy=heavyGlass,softSource=blurredBackdrop)==true
         if(!optical){
             // Every non-refractive track samples the real live blur, not the
             // already-rendered parent background or a clear translucent tint.
@@ -373,7 +396,7 @@ internal class GlassMixerView(
         }
     }
     private fun drawPanelMaterial(c:Canvas,r:RectF,rad:Float,theme:Int,opacity:Int,lens:LiquidMaterial){
-        if(theme!=2 || !lens.draw(c,p,r,rad,backdrop ?: blurredBackdrop,opacity,0x2028282a,volumeOptics=true,heavy=heavyGlass))
+        if(theme!=2 || !lens.draw(c,p,r,rad,backdrop ?: blurredBackdrop,opacity,0x301c2331,volumeOptics=true,heavy=heavyGlass,softSource=blurredBackdrop))
             GlassMaterial.surface(c,p,r,rad,blurredBackdrop,theme,opacity,1f)
         GlassMaterial.edge(c,p,r,rad,theme,opacity,d)
     }
@@ -419,11 +442,11 @@ internal class GlassMixerView(
         val layer=if(blend>.001f)c.saveLayerAlpha(box,(255*(1f-blend)).toInt())else -1
         for(i in rows.indices) {
             if(!visibleStream(i))continue
-            if(closingPrimaryOnly && i!=0)continue
+            // Secondary rows fade with the outgoing page, never pop back in.
             val order=if(i==5)1 else if(extraMediaVisible() && i in 1..3)i+1 else i
             val reveal=((a-.14f-order*.06f)/(.78f-order*.06f)).coerceIn(0f,1f)
-            val exit=if(returning)((closeProgress-.42f-order*.045f)/(.58f-order*.045f)).coerceIn(0f,1f) else reveal
-            val appear=if(i==0)1f else exit*exit*(3f-2f*exit)
+            val exit=if(returning)((closeProgress-.55f-order*.025f)/(.45f-order*.025f)).coerceIn(0f,1f) else reveal
+            val appear=if(i==0)1f else exit*exit*(3f-2f*exit)*(if(returning)1f-returnPageBlend else 1f)
             if(appear<.01f)continue
             val source=if(originSet)originCapsule else rows[0]
             if(i==0) {
@@ -438,6 +461,10 @@ internal class GlassMixerView(
             }
             val r=drawRow;val tr=drawTrack
             val elastic=stretch[i].coerceIn(-1.1f,1.1f)*a
+            if(returning && i!=0 && i!=4){
+                val shrink=(1f-appear)*.22f
+                r.inset(r.width()*shrink*.5f,r.height()*shrink*.5f)
+            }
             if(i!=4) {
                 // Anchor opposite cap, preserve real pill geometry and icon alignment.
                 r.top-=dp(9f)*max(elastic,0f)
@@ -478,7 +505,7 @@ internal class GlassMixerView(
                 if(extraMediaVisible()){
                     val labelAlpha=(alpha*a).toInt().coerceIn(0,255)
                     text.textAlign=Paint.Align.CENTER;text.textSize=dp(9f);text.color=Color.argb(labelAlpha,245,245,250)
-                    val label=when(i){0->"Call";5->"Media";1->"Ring";2->"Alarm";else->"Notif."}
+                    val label=when(i){0,5->names[i];1->"Ring";2->"Alarm";else->"Notif."}
                     c.drawText(label,r.centerX(),rows[i].top-dp(5f),text)
                 }
             } else {
@@ -530,7 +557,7 @@ internal class GlassMixerView(
     fun setAudioGlyph(icon:AudioGlyph){if(audioGlyph!=icon){audioGlyph=icon;invalidate()}}
     private fun drawIcon(c:Canvas,i:Int,x:Float,y:Float,color:Int,scale:Float=1f) {
         if(i==0){glyph.draw(c,x,y,dp(.72f)*scale,drawn[0],color,audioGlyph);return}
-        if(i==8){glyph.draw(c,x,y,dp(.64f)*scale,drawn[5],color,AudioGlyph.SPEAKER);return}
+        if(i==8){glyph.draw(c,x,y,dp(.64f)*scale,drawn[5],color,if(VolumeRoute.isCall(streams[5]))AudioGlyph.PHONE else AudioGlyph.SPEAKER);return}
         val save=c.save();c.translate(x,y);c.scale(d*scale,d*scale)
         p.color=color;p.style=Paint.Style.FILL;p.strokeCap=Paint.Cap.ROUND;p.strokeJoin=Paint.Join.ROUND
         iconPath.reset()
