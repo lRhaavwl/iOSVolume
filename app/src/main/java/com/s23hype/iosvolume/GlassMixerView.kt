@@ -613,8 +613,8 @@ internal class GlassMixerView(
         glass(c,r,rad,i+1,Color.argb(75,30,31,37),alpha);c.restoreToCount(empty)
         p.color=Color.argb(alpha,250,250,248);c.drawPath(fill,p)
         liquid[i].horizontalParticles(c,r,f,motionStyle,alpha/255f)
-        // One upright icon, anchored to the right cap; no stream labels.
-        val x=r.right-r.height()*.55f;val y=r.centerY()
+        // One upright icon, anchored to the left cap; no stream labels.
+        val x=r.left+r.height()*.55f;val y=r.centerY()
         val scale=(r.height()/dp(54f)).coerceIn(.42f,1.05f)
         val light=if((i==0 || i==5)&&cyan)Color.argb(alpha,0,185,215)else Color.argb(alpha,242,242,245)
         val dark=if((i==0 || i==5)&&cyan)light else Color.argb(alpha,72,72,77)

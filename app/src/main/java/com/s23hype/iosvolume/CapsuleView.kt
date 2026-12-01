@@ -375,7 +375,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             GlassMaterial.surface(c,p,shape,radius,shader ?: if(materialTheme==2)rawShader else null,materialTheme,opacity,1f)
         c.restoreToCount(empty)
         p.color=Color.argb(opacity,250,250,248);c.drawPath(fill,p);liquid.horizontalParticles(c,shape,progress,motionStyle,vis)
-        val ix=shape.right-h*.54f
+        val ix=shape.left+h*.54f
         val iconScale=dp(.84f)
         val light=if(cyan)Color.argb(opacity,0,185,215)else Color.argb(opacity,242,242,245)
         val dark=if(cyan)light else Color.argb(opacity,72,72,77)

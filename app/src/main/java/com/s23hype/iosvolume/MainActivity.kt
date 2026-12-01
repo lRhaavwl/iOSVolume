@@ -451,8 +451,8 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
             GlassMaterial.edge(c,p,capsule,rad,settings.sliderTheme,255,resources.displayMetrics.density)
             clip.reset();clip.addRoundRect(capsule,rad,rad,Path.Direction.CW)
             val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.makeHorizontal(capsule,level,settings.motion),p);liquid.horizontalParticles(c,capsule,level,settings.motion,1f)
-            val iconColor=if(settings.cyan)0xff00bed7.toInt()else if(level*barW>barH*.5f)0xff777777.toInt() else Color.WHITE
-            speaker.draw(c,capsule.right-barH*.54f,capsule.centerY(),barH/58f*.84f,level,iconColor)
+            val iconColor=if(settings.cyan)0xff00bed7.toInt()else if(level*barW>barW-barH*.54f)0xff777777.toInt() else Color.WHITE
+            speaker.draw(c,capsule.left+barH*.54f,capsule.centerY(),barH/58f*.84f,level,iconColor)
             c.restoreToCount(save);return
         }
         if(settings.sliderTheme!=2 || !materialLens.draw(c,p,capsule,barW/2,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1))
