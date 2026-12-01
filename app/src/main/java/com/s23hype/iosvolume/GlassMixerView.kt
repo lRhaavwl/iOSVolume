@@ -156,7 +156,7 @@ internal class GlassMixerView(
     private val originPath=Path()
     private val morphRect=RectF()
     private fun mix(a:Float,b:Float,t:Float)=a+(b-a)*t
-    fun setOrigin(rect:RectF,volume:Float){originCapsule.set(rect);originVolume=volume.coerceIn(0f,1f);originSet=!rect.isEmpty;glassSurface.invalidate();invalidate()}
+    fun setOrigin(rect:RectF,volume:Float){originCapsule.set(rect);originVolume=volume.coerceIn(0f,1f);originSet=!rect.isEmpty;invalidate()}
     private var active=-1
     private var lastWritten=-1
     private var animator:ValueAnimator?=null
@@ -215,7 +215,6 @@ internal class GlassMixerView(
     private var tabPressed=false
     fun setAppSettings(settings:VolumeSettings){
         capsuleTheme=settings.sliderTheme;materialTheme=settings.mixerTheme;heavyGlass=settings.glassStrength==1;showSystemVolume=settings.showSystemVolume;showSoundModes=settings.showSoundModes;allowMediaDuringCalls=settings.mediaDuringCalls;appEnabled=settings.appVolume && settings.showMixerTabs;appPage.configure(appEnabled,settings.appPackages,settings.motion,settings.mixerTheme)
-        glassSurface.postInvalidateOnAnimation()
         if(!appEnabled && appsOpen)switchPage(false)
         if(active>=0 && !visibleStream(active)){active=-1;lastWritten=-1;lastTouchFraction=Float.NaN}
         refreshLevels(true);updateDescription()
@@ -226,7 +225,7 @@ internal class GlassMixerView(
         appsOpen=on;appPage.show(on);active=-1;modePress=-1;modeDragging=false
         pageAnimator?.cancel();pageAnimator=ValueAnimator.ofFloat(pageBlend,if(on)1f else 0f).apply{
             duration=360L;interpolator=android.view.animation.PathInterpolator(.25f,.1f,.25f,1f)
-            addUpdateListener{pageBlend=it.animatedValue as Float;glassSurface.postInvalidateOnAnimation();postInvalidateOnAnimation()};start()
+            addUpdateListener{pageBlend=it.animatedValue as Float;postInvalidateOnAnimation()};start()
         }
     }
     private fun drawTabs(c:Canvas,alpha:Float){
@@ -241,16 +240,9 @@ internal class GlassMixerView(
     private var lastRead=0L
     // Separate hardware layer: the expensive optical shader is cached until a new
     // capture or panel transition. Slider and mode animation never invalidates it.
-    private val glassSurface=object:View(context) {
-        override fun onDraw(canvas:Canvas) { drawBackdrop(canvas) }
-    }
     init {
         clipChildren=false;clipToPadding=false
-        // Hardware Canvas still accelerates this view. Do not allocate an
-        // additional full-window hardware-layer texture for every live frame.
-        glassSurface.setLayerType(View.LAYER_TYPE_NONE,null)
-        glassSurface.importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
-        addView(glassSurface,android.widget.FrameLayout.LayoutParams(-1,-1))
+        // Backdrop and controls share the same hardware Canvas traversal.
         isClickable=true
         runCatching { View::class.java.getMethod("setRequestedFrameRate",Float::class.javaPrimitiveType).invoke(this,120f) }
         for(i in streams.indices) {
@@ -314,7 +306,6 @@ internal class GlassMixerView(
         updateBackdropMatrix()
         // The hardware backdrop layer and dispatchDraw have independent display lists.
         // Refresh both when a new capture arrives, even when no volume changes.
-        glassSurface.postInvalidateOnAnimation()
         postInvalidateOnAnimation()
     }
     fun open() { returning=false;animateTo(1f,620L,true,null) }
@@ -329,7 +320,7 @@ internal class GlassMixerView(
         animator=ValueAnimator.ofFloat(progress,to).apply {
             duration=ms
             interpolator=if(opening) android.view.animation.PathInterpolator(.22f,.65f,.24f,1f) else android.view.animation.PathInterpolator(.24f,.62f,.30f,1f)
-            addUpdateListener { progress=it.animatedValue as Float; glassSurface.postInvalidateOnAnimation(); postInvalidateOnAnimation() }
+            addUpdateListener { progress=it.animatedValue as Float; postInvalidateOnAnimation() }
             if(done!=null) addListener(object:android.animation.AnimatorListenerAdapter(){
                 override fun onAnimationEnd(animation:android.animation.Animator) { if(!disposed) done() }
             })
@@ -339,7 +330,6 @@ internal class GlassMixerView(
     fun dispose() {
         disposed=true;appPage.dispose();pageAnimator?.cancel(); animator?.removeAllListeners(); animator?.cancel(); animator=null
         removeCallbacks(levelStep); removeCallbacks(modeStep); levelAnimating=false; modeAnimating=false; backdrop=null;blurredBackdrop=null
-        glassSurface.setLayerType(View.LAYER_TYPE_NONE,null)
     }
     private fun calculateLayout() {
         val pad=dp(7f)
@@ -446,13 +436,13 @@ internal class GlassMixerView(
         matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat())
         blurredBackdrop?.setLocalMatrix(matrix)
     }
-    private fun drawBackdrop(c:Canvas) {
-        if(disposed || width<dp(120f) || height<dp(200f))return
-        prepareGeometry()
-        updateBackdropMatrix()
-        val a=progress.coerceIn(0f,1f)
-        glass(c,drawBox,corner,0,Color.argb(175,25,26,33),255)
-        shaderDirty=false
+    // Called on the UI thread by the capture scheduler. During a morph or
+    // a tab transition keep the larger crop so no visible lens samples outside it.
+    fun captureRectOnScreen():Rect?{
+        if(isMorphing() || pageAnimator?.isRunning==true || box.isEmpty || width<=0 || height<=0)return null
+        val xy=IntArray(2);getLocationOnScreen(xy)
+        return Rect(kotlin.math.floor(box.left).toInt()+xy[0],kotlin.math.floor(box.top).toInt()+xy[1],
+            kotlin.math.ceil(box.right).toInt()+xy[0],kotlin.math.ceil(box.bottom).toInt()+xy[1])
     }
     override fun dispatchDraw(c:Canvas) {
         super.dispatchDraw(c)
@@ -461,6 +451,8 @@ internal class GlassMixerView(
         prepareGeometry()
         updateBackdropMatrix()
         val a=progress.coerceIn(0f,1f)
+        glass(c,drawBox,corner,0,Color.argb(175,25,26,33),255)
+        shaderDirty=false
         val transform=c.save()
         val outer=c.save()
         path.reset();path.addRoundRect(drawBox,corner,corner,Path.Direction.CW)

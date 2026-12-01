@@ -267,7 +267,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var oldOutline: android.view.ViewOutlineProvider? = null
     private var oldClipToOutline = false
     private var lastCaptureStart = 0L
-    private var captureScale=.72f
+    private var captureScale=.65f
+    private var capturePixels=0L
+    private var actualCaptureScale=0f
+    private val frameTiming=WindowTiming("Volume HUD")
     private var captureCost=8f
     private var statSince=0L
     private var statFrames=0
@@ -278,12 +281,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         captureCost=captureCost*.85f+cost*.15f
         // Budget against the display period, not a 40 FPS target.
         val budget=if(requestedRefresh>=110f)9f else 16f
-        if(captureCost>budget*1.25f)captureScale=(captureScale-.045f).coerceAtLeast(.48f)
-        else if(captureCost<budget*.90f)captureScale=(captureScale+.01f).coerceAtMost(.90f)
+        if(captureCost>budget*1.5f)captureScale=(captureScale-.045f).coerceAtLeast(.35f)
+        else if(captureCost<budget*.85f)captureScale=(captureScale+.012f).coerceAtMost(.90f)
         if(statSince==0L)statSince=now
         statFrames++
         if(now-statSince>=1500L) {
-            Log.i("iOSVolume", "Backdrop FPS=${statFrames*1000f/(now-statSince)}; capture ms=$captureCost; scale=$captureScale; display Hz=${decor?.display?.refreshRate}")
+            Log.i("iOSVolume", "Backdrop FPS=${statFrames*1000f/(now-statSince)}; capture ms=$captureCost; scale=$actualCaptureScale; pixels=$capturePixels; display Hz=${decor?.display?.refreshRate}")
             statFrames=0;statSince=now
         }
     }
@@ -638,7 +641,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun resetCapture() {
         serial++; pending=false; hasBackdrop=false; misses=0
-        main.removeCallbacks(tick)
+        main.removeCallbacks(captureTimeout);main.removeCallbacks(tick)
         if(committed && !closed && !closing) main.postDelayed(tick,8L)
     }
     private fun openMixer(fromTouch:Boolean = true) {
@@ -792,6 +795,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var closed = false
     private var pending = false
     private var serial = 0
+    private var timeoutSerial=0
+    private val captureTimeout=Runnable {
+        if(!closed && pending && timeoutSerial==serial){pending=false;serial++;retry()}
+    }
     private var misses = 0
     private var installed = false
     private var committed = false
@@ -960,13 +967,14 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val r = if(mixer!=null) {
                 val target=planned()
                 if(root.width<target.width()-px(8f) || root.height<target.height()-px(8f)) { main.postDelayed(tick,24L); return }
-                Rect(loc[0],loc[1],loc[0]+root.width,loc[1]+root.height)
+                // At rest only the actual visible glass panel needs pixels.
+                mixer?.captureRectOnScreen() ?: Rect(loc[0],loc[1],loc[0]+root.width,loc[1]+root.height)
             } else {
                 val v=capsule ?: return
                 val xy=IntArray(2);v.getLocationOnScreen(xy)
                 Rect(xy[0],xy[1],xy[0]+v.width,xy[1]+v.height)
             }
-            val margin=px(if(mixer!=null) 40f else 22f)
+            val margin=px(if(mixer?.isMorphing()==true) 32f else 18f)
             r.inset(-margin, -margin); if (!r.intersect(bounds)) { close(); return }
             val display = root.display?.displayId ?: 0
             pending = true; val id = ++serial
@@ -977,10 +985,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             // Only frost/blur (or mixed-material morphs) need a CPU blur texture.
             val needsBlur=if(forMixer)settings.mixerTheme!=2 ||
                 (settings.sliderTheme!=2 && mixer?.isMorphing()==true) else settings.sliderTheme!=2
-            val wanted=if(optical)captureScale.coerceAtLeast(.48f)else .32f
-            val pixelLimit=if(optical)600_000.0 else 240_000.0
+            val wanted=if(optical)captureScale.coerceAtLeast(.35f)else .30f
+            val pixelLimit=if(optical){if(forMixer)360_000.0 else 125_000.0}else 160_000.0
             val scale=wanted.coerceAtMost(kotlin.math.sqrt(pixelLimit/(r.width().toDouble()*r.height())).toFloat()).coerceIn(.20f,1f)
-            main.postDelayed({ if (!closed && pending && id == serial) { pending = false; serial++; retry() } }, if(forMixer) 700L else 350L)
+            actualCaptureScale=scale;capturePixels=(r.width()*scale).toLong()*(r.height()*scale).toLong()
+            timeoutSerial=id;main.removeCallbacks(captureTimeout)
+            main.postDelayed(captureTimeout,if(forMixer)700L else 350L)
             worker.post {
                 val started = ScreenCaptureBridge.capture(display, r, scale, arrayOf(surface), true) { captured ->
                     worker.post process@{
@@ -1009,7 +1019,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     }.onFailure{Log.w("iOSVolume","Mixer blur unavailable",it)}.getOrNull() else null
                     main.post {
                         if (closed || id != serial || !pending) return@post
-                        pending = false
+                        pending = false;main.removeCallbacks(captureTimeout)
                         if (bitmap == null || bitmap.width < 2 || bitmap.height < 2) { retry(); return@post }
                         try {
                             if (!dialog.isShowing) { close(); return@post }
@@ -1040,7 +1050,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     }
                     }
                 }
-                if (!started) main.post { if (!closed && pending && serial == id) { pending = false; retry() } }
+                if (!started) main.post { if (!closed && pending && serial == id) { pending = false;main.removeCallbacks(captureTimeout);retry() } }
             }
         } catch (e: Throwable) { Log.e("iOSVolume", "Capture failed", e); close() }
     }
@@ -1048,7 +1058,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if (++misses >= 3 && !hasBackdrop) {
             Log.w("iOSVolume", "Capture unavailable; retaining visible translucent capsule")
             main.postDelayed(tick, 400L)
-        } else main.postDelayed(tick, if (hasBackdrop) 300L else 45L)
+        } else main.postDelayed(tick, if (hasBackdrop) 60L else 45L)
     }
     private fun install(root: FrameLayout) {
         val w = window ?: error("No volume window")
@@ -1141,6 +1151,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             root.clipToOutline = false
             root.setPadding(0, 0, 0, 0)
             committed = true
+            window?.let{frameTiming.attach(it,settingsWorker)}
             runCatching { root.viewTreeObserver.removeOnPreDrawListener(initialPosition) }
             v.markHandedOff()
             suppressNative()
@@ -1256,7 +1267,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     fun close() {
         if (closed) return
-        closed = true; pending = false; serial++; main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume)
+        closed = true; pending = false; serial++; frameTiming.detach();main.removeCallbacks(captureTimeout);main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume)
         main.removeCallbacks(mixerTimeout); main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss)
         ownDismissAfterMixer=false
         mixer?.dispose(); mixer?.let { decor?.removeView(it) }; mixer=null
