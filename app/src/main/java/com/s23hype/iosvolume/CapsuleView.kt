@@ -258,10 +258,10 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val expansion = t.coerceIn(0f,1f)
         // Reference motion: the narrow edge rail lengthens as the level rises.
         // At full size retain the existing capsule dimensions and icon alignment.
-        val thinWidth=8.0f-3.5f*abs(elastic).coerceIn(0f,1f)
+        val thinWidth=8.0f-2.6f*abs(elastic).coerceIn(0f,1f)
         val w=dp(lerp(thinWidth,58f,expansion)-1.4f*abs(elastic)*expansion)
-        val baseH=dp(lerp(136f,166f+7f*progress,expansion))
-        val strength=lerp(1.35f,1f,expansion)
+        val baseH=dp(lerp(124f+20f*progress,166f+7f*progress,expansion))
+        val strength=lerp(1.65f,1f,expansion)
         val up=max(elastic,0f)*dp(17f)*strength
         val down=max(-elastic,0f)*dp(17f)*strength
         val anchor=dp(198f)

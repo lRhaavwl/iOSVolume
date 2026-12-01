@@ -30,6 +30,9 @@ class MainActivity : Activity() {
     private lateinit var cyan: Switch
     private lateinit var appsEnabled: Switch
     private lateinit var chooseApps: Button
+    private lateinit var showTabs:Switch
+    private lateinit var showSystem:Switch
+    private lateinit var showModes:Switch
     private lateinit var body: LinearLayout
     private lateinit var atmosphere: SettingsAtmosphere
     private val panels=mutableListOf<LinearLayout>()
@@ -81,6 +84,9 @@ class MainActivity : Activity() {
         if(height.progress!=(settings.height*100).toInt())height.progress=(settings.height*100).toInt()
         cyan.isChecked=settings.cyan
         appsEnabled.isChecked=settings.appVolume
+        showTabs.isChecked=settings.showMixerTabs
+        showSystem.isChecked=settings.showSystemVolume
+        showModes.isChecked=settings.showSoundModes
         chooseApps.isEnabled=settings.appVolume
         chooseApps.alpha=if(settings.appVolume)1f else .45f
         chooseApps.text="Choose apps · ${settings.appPackages.size}"
@@ -190,6 +196,12 @@ class MainActivity : Activity() {
         val animations=section("Animation style")
         motion=GlassChoice(this,listOf("Classic","Wave","Particles")){update(settings.copy(motion=it));preview.playDemo()}
         animations.addView(motion,LinearLayout.LayoutParams(-1,dp(48)))
+        val visibility=section("Mixer controls")
+        showTabs=Switch(this).apply{text="System / Apps tabs";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showMixerTabs=checked))}}
+        showSystem=Switch(this).apply{text="System volume slider";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSystemVolume=checked))}}
+        showModes=Switch(this).apply{text="Sound / Vibrate / Silent";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSoundModes=checked))}}
+        listOf(showTabs,showSystem,showModes).forEach{visibility.addView(it,LinearLayout.LayoutParams(-1,dp(49)))}
+        visibility.addView(text("Hiding tabs leaves the System page visible.",12f,0xffaab7ca.toInt()))
         val apps=section("Individual app volume")
         appsEnabled=Switch(this).apply{
             text="Enable app volume";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(appVolume=checked))}

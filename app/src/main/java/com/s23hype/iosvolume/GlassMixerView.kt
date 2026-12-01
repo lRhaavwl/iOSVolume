@@ -167,8 +167,14 @@ internal class GlassMixerView(
     private var materialTheme=appSettings.mixerTheme
     private var heavyGlass=appSettings.glassStrength==1
     private val morphLens=LiquidMaterial(d)
-    private var appEnabled=appSettings.appVolume
-    private val appPage=AppVolumePage(this,audio,activity,right).apply{configure(appSettings.appVolume,appSettings.appPackages,appSettings.motion,appSettings.mixerTheme)
+    private var showSystemVolume=appSettings.showSystemVolume
+    private var showSoundModes=appSettings.showSoundModes
+    private var appEnabled=appSettings.appVolume && appSettings.showMixerTabs
+    private var returning=false
+    private var returnPageBlend=0f
+    private val returnOrigin=RectF()
+    private var returnStart=1f
+    private val appPage=AppVolumePage(this,audio,activity,right).apply{configure(appSettings.appVolume && appSettings.showMixerTabs,appSettings.appPackages,appSettings.motion,appSettings.mixerTheme)
         drawOpticalTrack={canvas,paint,rect,rad,alpha,index->
             drawSliderMaterial(canvas,paint,rect,rad,alpha,appLenses[index])
             true
@@ -179,9 +185,11 @@ internal class GlassMixerView(
     private val tabs=RectF()
     private var tabPressed=false
     fun setAppSettings(settings:VolumeSettings){
-        capsuleTheme=settings.sliderTheme;materialTheme=settings.mixerTheme;heavyGlass=settings.glassStrength==1;appEnabled=settings.appVolume;appPage.configure(appEnabled,settings.appPackages,settings.motion,settings.mixerTheme)
+        capsuleTheme=settings.sliderTheme;materialTheme=settings.mixerTheme;heavyGlass=settings.glassStrength==1;showSystemVolume=settings.showSystemVolume;showSoundModes=settings.showSoundModes;appEnabled=settings.appVolume && settings.showMixerTabs;appPage.configure(appEnabled,settings.appPackages,settings.motion,settings.mixerTheme)
         glassSurface.postInvalidateOnAnimation()
         if(!appEnabled && appsOpen)switchPage(false)
+        if(!showSystemVolume && active==4)active=-1
+        if(!showSoundModes){modePress=-1;modeDragging=false}
         invalidate()
     }
     private fun switchPage(on:Boolean){
@@ -273,13 +281,18 @@ internal class GlassMixerView(
         glassSurface.postInvalidateOnAnimation()
         postInvalidateOnAnimation()
     }
-    fun open() { animateTo(1f,620L,true,null) }
-    fun closeAnimated(done:()->Unit) { active=-1;if(appsOpen)switchPage(false); animateTo(0f,520L,false,done) }
+    fun open() { returning=false;animateTo(1f,620L,true,null) }
+    fun closeAnimated(done:()->Unit) {
+        active=-1;modePress=-1;tabPressed=false
+        pageAnimator?.cancel();returnPageBlend=pageBlend;returning=true;returnStart=progress.coerceAtLeast(.001f)
+        appPage.show(false)
+        animateTo(0f,570L,false,done)
+    }
     private fun animateTo(to:Float,ms:Long,opening:Boolean,done:(()->Unit)?) {
         animator?.removeAllListeners(); animator?.cancel()
         animator=ValueAnimator.ofFloat(progress,to).apply {
             duration=ms
-            interpolator=if(opening) android.view.animation.PathInterpolator(.22f,.65f,.24f,1f) else android.view.animation.PathInterpolator(.30f,.0f,.25f,1f)
+            interpolator=if(opening) android.view.animation.PathInterpolator(.22f,.65f,.24f,1f) else android.view.animation.PathInterpolator(.32f,.04f,.22f,1f)
             addUpdateListener { progress=it.animatedValue as Float; glassSurface.postInvalidateOnAnimation(); postInvalidateOnAnimation() }
             if(done!=null) addListener(object:android.animation.AnimatorListenerAdapter(){
                 override fun onAnimationEnd(animation:android.animation.Animator) { if(!disposed) done() }
@@ -302,18 +315,20 @@ internal class GlassMixerView(
         tabs.set(box.left+inner,box.top+dp(8f),box.right-inner,box.top+dp(34f))
         val top=box.top+inner+(if(appEnabled)dp(30f) else 0f)
         val bottom=box.bottom-inner
-        val modeH=dp(53f)
-        val systemH=dp(42f)
-        val sliderBottom=bottom-modeH-systemH-gap*2
+        val modeH=if(showSoundModes)dp(53f) else 0f
+        val systemH=if(showSystemVolume)dp(42f) else 0f
+        val sliderBottom=bottom-modeH-systemH-(if(showSoundModes)gap else 0f)-(if(showSystemVolume)gap else 0f)
         val w=(right-left-gap*3)/4f
         for(i in 0..3) {
             val x=left+(if(this.right)3-i else i)*(w+gap)
             rows[i].set(x,top,x+w,sliderBottom)
             tracks[i].set(rows[i])
         }
-        rows[4].set(left,sliderBottom+gap,right,sliderBottom+gap+systemH)
-        tracks[4].set(left+dp(39f),rows[4].top+dp(23f),right-dp(4f),rows[4].bottom-dp(4f))
-        modeRow.set(left,rows[4].bottom+gap,right,bottom)
+        if(showSystemVolume){
+            rows[4].set(left,sliderBottom+gap,right,sliderBottom+gap+systemH)
+            tracks[4].set(left+dp(39f),rows[4].top+dp(23f),right-dp(4f),rows[4].bottom-dp(4f))
+        }else{rows[4].setEmpty();tracks[4].setEmpty()}
+        if(showSoundModes)modeRow.set(left,bottom-modeH,right,bottom)else modeRow.setEmpty()
         val cellW=modeRow.width()/3f
         for(i in 0..2) {
             val x=modeRow.left+i*cellW
@@ -386,13 +401,19 @@ internal class GlassMixerView(
         val outer=c.save()
         path.reset();path.addRoundRect(drawBox,corner,corner,Path.Direction.CW)
         c.clipPath(path)
-        val blend=pageBlend*((a-.65f)/.35f).coerceIn(0f,1f)
+        val closeProgress=if(returning)(a/returnStart).coerceIn(0f,1f)else 1f
+        // The outgoing page retracts directly instead of flashing the full System page.
+        val blend=if(returning)returnPageBlend*((closeProgress-.60f)/.40f).coerceIn(0f,1f)else pageBlend*((a-.65f)/.35f).coerceIn(0f,1f)
+        val closingPrimaryOnly=returning && returnPageBlend>.5f
         if(blend<.999f){
         val layer=if(blend>.001f)c.saveLayerAlpha(box,(255*(1f-blend)).toInt())else -1
         for(i in rows.indices) {
+            if(i==4 && !showSystemVolume)continue
+            if(closingPrimaryOnly && i!=0)continue
             val order=i
             val reveal=((a-.14f-order*.06f)/(.78f-order*.06f)).coerceIn(0f,1f)
-            val appear=if(i==0)1f else reveal*reveal*(3f-2f*reveal)
+            val exit=if(returning)((closeProgress-.42f-order*.045f)/(.58f-order*.045f)).coerceIn(0f,1f) else reveal
+            val appear=if(i==0)1f else exit*exit*(3f-2f*exit)
             if(appear<.01f)continue
             val source=if(originSet)originCapsule else rows[0]
             if(i==0) {
@@ -400,8 +421,8 @@ internal class GlassMixerView(
                     mix(source.right,rows[i].right,a),mix(source.bottom,rows[i].bottom,a))
                 drawTrack.set(drawRow)
             } else {
-                val offset=(if(right)1f else -1f)*dp(8f)*(1f-appear)
-                val rise=dp(6f)*(1f-appear)
+                val offset=if(returning)(source.centerX()-rows[i].centerX())*(1f-appear)*.38f else (if(right)1f else -1f)*dp(8f)*(1f-appear)
+                val rise=if(returning)(source.centerY()-rows[i].centerY())*(1f-appear)*.18f else dp(6f)*(1f-appear)
                 drawRow.set(rows[i]);drawRow.offset(offset,rise)
                 drawTrack.set(tracks[i]);drawTrack.offset(offset,rise)
             }
@@ -457,7 +478,8 @@ internal class GlassMixerView(
             }
         }
         // One moving circular selection; no separate tiles and no visible slider track.
-        val modeReveal=((a-.43f)/.57f).coerceIn(0f,1f)
+        if(showSoundModes && !closingPrimaryOnly){
+        val modeReveal=if(returning)((closeProgress-.64f)/.36f).coerceIn(0f,1f)else ((a-.43f)/.57f).coerceIn(0f,1f)
         val modeAlpha=modeReveal*modeReveal*(3f-2f*modeReveal)
         val selectX=modeCells[0].centerX()+modePosition.coerceIn(-.06f,2.06f)*modeCells[0].width()+animationOffset
         val iconY=modeRow.top+dp(17f)
@@ -480,10 +502,11 @@ internal class GlassMixerView(
             text.color=Color.argb((modeAlpha*(if(ringerMode==modeValues[i]) 255 else 190)).toInt(),248,248,250)
             c.drawText(modeNames[i],x,modeRow.bottom-dp(4f),text)
         }
+        }
         if(layer>=0)c.restoreToCount(layer)
         }
         if(blend>.001f)appPage.draw(c,box,blend)
-        if(appEnabled && a>.55f)drawTabs(c,((a-.55f)/.45f).coerceIn(0f,1f))
+        if(appEnabled && a>.55f)drawTabs(c,if(returning)((closeProgress-.72f)/.28f).coerceIn(0f,1f)else ((a-.55f)/.45f).coerceIn(0f,1f))
         c.restoreToCount(outer)
         c.restoreToCount(transform)
     }
@@ -549,7 +572,7 @@ internal class GlassMixerView(
     }
     fun handle(e:MotionEvent) {
         activity()
-        if(progress<.94f) return
+        if(returning || progress<.94f) return
         if(e.actionMasked==MotionEvent.ACTION_DOWN && !box.contains(e.x,e.y)){close();return}
         if(e.actionMasked==MotionEvent.ACTION_DOWN)tabPressed=appEnabled && tabs.contains(e.x,e.y)
         if(tabPressed){
@@ -565,9 +588,9 @@ internal class GlassMixerView(
             MotionEvent.ACTION_DOWN -> {
                 if(!box.contains(x,y)){close();return}
                 lastWritten=-1;lastTouchFraction=Float.NaN
-                modePress=modeCells.indexOfFirst{it.contains(x,y)}
+                modePress=if(showSoundModes)modeCells.indexOfFirst{it.contains(x,y)}else -1
                 modeDownX=x;modeDownY=y;modeDragging=false
-                active=if(modePress>=0) -1 else rows.indexOfFirst{it.contains(x,y)}
+                active=if(modePress>=0) -1 else rows.indices.firstOrNull{(it!=4 || showSystemVolume) && rows[it].contains(x,y)} ?: -1
                 if(active>=0)adjust(x,y)
             }
             MotionEvent.ACTION_MOVE -> {
