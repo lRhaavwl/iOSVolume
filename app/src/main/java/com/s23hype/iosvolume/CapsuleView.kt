@@ -246,10 +246,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             if (ticking) postOnAnimation(this)
         }
     }
+    private val cadence=RenderCadence("Capsule")
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (broken) return
-        try { drawCapsule(canvas); if (!handedOff && !readyPosted && shown >= .32f && width >= dp(65f) && height >= dp(190f)) { readyPosted = true; post { frameReady(); readyPosted = false } } } catch (e: Throwable) { broken = true; android.util.Log.e("iOSVolume", "Glass shader failed", e); post { failure() } }
+        val drawStarted=System.nanoTime()
+        try { drawCapsule(canvas); cadence.record(drawStarted); if (!handedOff && !readyPosted && shown >= .32f && width >= dp(65f) && height >= dp(190f)) { readyPosted = true; post { frameReady(); readyPosted = false } } } catch (e: Throwable) { broken = true; android.util.Log.e("iOSVolume", "Glass shader failed", e); post { failure() } }
     }
     private fun drawCapsule(c: Canvas) {
         check(c.isHardwareAccelerated)

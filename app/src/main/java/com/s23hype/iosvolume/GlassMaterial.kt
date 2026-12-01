@@ -40,13 +40,16 @@ internal object GlassMaterial {
 
 /** Each renderer owns a lens so mutable shader uniforms never leak across surfaces. */
 internal class LiquidMaterial(private val density:Float){
-    private val lens=runCatching{LiquidGlassShader.create()}.onFailure{android.util.Log.w("iOSVolume","Liquid Glass shader compilation failed",it)}.getOrNull()
+    private val fast by lazy { VolumeOptics(density) }
+    private val lens by lazy { runCatching{LiquidGlassShader.create()}.onFailure{android.util.Log.w("iOSVolume","Liquid Glass shader compilation failed",it)}.getOrNull() }
     private val radii=FloatArray(4)
     private val style=LiquidGlassStyle(refraction=1.10f,reflection=.35f,rim=.35f,shadow=1.15f)
     private val volumeStyle=LiquidGlassStyle(refraction=.62f,reflection=.58f,rim=.42f,shadow=.85f)
     private val heavyStyle=LiquidGlassStyle(refraction=1.14f,reflection=.90f,rim=.65f,shadow=1.15f)
     private var failed=false
     fun draw(c:Canvas,p:Paint,r:RectF,rad:Float,source:Shader?,opacity:Int,tint:Int=0x3028282a,volumeOptics:Boolean=false,heavy:Boolean=false,softSource:Shader?=null):Boolean{
+        if(source==null)return false
+        if(volumeOptics && fast.draw(c,p,r,rad,source,opacity,tint,heavy))return true
         val shader=lens ?: return false
         if(failed || source==null || !c.isHardwareAccelerated || r.width()<1f || r.height()<1f)return false
         return try{

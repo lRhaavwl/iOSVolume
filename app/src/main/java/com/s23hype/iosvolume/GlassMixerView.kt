@@ -147,6 +147,8 @@ internal class GlassMixerView(
     private var blurSx=1f
     private var blurSy=1f
     private var progress=0f
+    fun isMorphing()=progress<.999f || returning
+    private val cadence=RenderCadence("Mixer")
     private val originCapsule=RectF()
     private var originVolume=0f
     private var originSet=false
@@ -244,7 +246,9 @@ internal class GlassMixerView(
     }
     init {
         clipChildren=false;clipToPadding=false
-        glassSurface.setLayerType(View.LAYER_TYPE_HARDWARE,null)
+        // Hardware Canvas still accelerates this view. Do not allocate an
+        // additional full-window hardware-layer texture for every live frame.
+        glassSurface.setLayerType(View.LAYER_TYPE_NONE,null)
         glassSurface.importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(glassSurface,android.widget.FrameLayout.LayoutParams(-1,-1))
         isClickable=true
@@ -276,7 +280,7 @@ internal class GlassMixerView(
     }
     fun refreshLevels(force:Boolean=false) {
         val now=android.os.SystemClock.uptimeMillis()
-        if(disposed || (!force && now-lastRead<64L)) return
+        if(disposed || (!force && now-lastRead<96L)) return
         lastRead=now
         if(appsOpen)appPage.refresh()
         var dirty=syncCallPair()
@@ -453,6 +457,7 @@ internal class GlassMixerView(
     override fun dispatchDraw(c:Canvas) {
         super.dispatchDraw(c)
         if(disposed || width<dp(120f) || height<dp(200f)) return
+        val drawStarted=System.nanoTime()
         prepareGeometry()
         updateBackdropMatrix()
         val a=progress.coerceIn(0f,1f)
@@ -578,6 +583,7 @@ internal class GlassMixerView(
         if(appEnabled && a>.55f)drawTabs(c,if(returning)((closeProgress-.72f)/.28f).coerceIn(0f,1f)else ((a-.55f)/.45f).coerceIn(0f,1f))
         c.restoreToCount(outer)
         c.restoreToCount(transform)
+        cadence.record(drawStarted)
     }
     private var audioGlyph=AudioGlyph.SPEAKER
     fun setAudioGlyph(icon:AudioGlyph){if(audioGlyph!=icon){audioGlyph=icon;invalidate()}}

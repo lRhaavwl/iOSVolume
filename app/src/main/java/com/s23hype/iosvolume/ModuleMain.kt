@@ -278,8 +278,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         captureCost=captureCost*.85f+cost*.15f
         // Budget against the display period, not a 40 FPS target.
         val budget=if(requestedRefresh>=110f)9f else 16f
-        if(captureCost>budget*1.40f)captureScale=(captureScale-.025f).coerceAtLeast(.48f)
-        else if(captureCost<budget*.90f)captureScale=(captureScale+.015f).coerceAtMost(.90f)
+        if(captureCost>budget*1.25f)captureScale=(captureScale-.045f).coerceAtLeast(.48f)
+        else if(captureCost<budget*.90f)captureScale=(captureScale+.01f).coerceAtMost(.90f)
         if(statSince==0L)statSince=now
         statFrames++
         if(now-statSince>=1500L) {
@@ -444,7 +444,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             refreshRoute()
             mixer?.refreshLevels()
             if(mixer!=null && !mixerAllowed()) { dialog.dismiss(); return }
-            main.postDelayed(this, 48L)
+            main.postDelayed(this, if(mixer!=null)96L else 64L)
         }
     }
     private val hideStock = ViewTreeObserver.OnPreDrawListener {
@@ -971,11 +971,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val display = root.display?.displayId ?: 0
             pending = true; val id = ++serial
             val forMixer=mixer!=null
-            val optical=if(forMixer)settings.mixerTheme==2 || settings.sliderTheme==2 else settings.sliderTheme==2
+            val optical=if(forMixer)settings.mixerTheme==2 ||
+                (settings.sliderTheme==2 && mixer?.isMorphing()==true) else settings.sliderTheme==2
             // In pure Liquid Glass the sharp frame is the complete optical input.
             // Only frost/blur (or mixed-material morphs) need a CPU blur texture.
-            val needsBlur=if(forMixer)settings.mixerTheme!=2 || settings.sliderTheme!=2 else settings.sliderTheme!=2
-            val wanted=if(optical)captureScale.coerceAtLeast(if(forMixer).48f else .70f)else .32f
+            val needsBlur=if(forMixer)settings.mixerTheme!=2 ||
+                (settings.sliderTheme!=2 && mixer?.isMorphing()==true) else settings.sliderTheme!=2
+            val wanted=if(optical)captureScale.coerceAtLeast(.48f)else .32f
             val pixelLimit=if(optical)600_000.0 else 240_000.0
             val scale=wanted.coerceAtMost(kotlin.math.sqrt(pixelLimit/(r.width().toDouble()*r.height())).toFloat()).coerceIn(.20f,1f)
             main.postDelayed({ if (!closed && pending && id == serial) { pending = false; serial++; retry() } }, if(forMixer) 700L else 350L)
