@@ -511,7 +511,7 @@ internal class GlassMixerView(
                 r.inset(r.width()*shrink*.5f,r.height()*shrink*.5f)
             }
             if(horizontalBar){
-                r.left-=dp(7f)*max(elastic,0f);r.right+=dp(7f)*max(-elastic,0f);r.inset(0f,dp(.8f)*abs(elastic));tr.set(r)
+                r.left-=dp(7f)*max(-elastic,0f);r.right+=dp(7f)*max(elastic,0f);r.inset(0f,dp(.8f)*abs(elastic));tr.set(r)
             }else if(i!=4) {
                 // Anchor opposite cap, preserve real pill geometry and icon alignment.
                 r.top-=dp(9f)*max(elastic,0f)
@@ -668,7 +668,7 @@ internal class GlassMixerView(
         if(active !in streams.indices || !visibleStream(active))return
         val i=active; val tr=tracks[i]
         if(tr.width()<=0f)return
-        val raw=if(horizontalBar)(tr.right-x)/tr.width().coerceAtLeast(1f) else if(i!=4) (tr.bottom-y)/tr.height().coerceAtLeast(1f) else (x-tr.left)/tr.width()
+        val raw=if(horizontalBar)(x-tr.left)/tr.width().coerceAtLeast(1f) else if(i!=4) (tr.bottom-y)/tr.height().coerceAtLeast(1f) else (x-tr.left)/tr.width()
         val fraction=raw.coerceIn(0f,1f)
         val delta=if(lastTouchFraction.isNaN())fraction-levels[i] else fraction-lastTouchFraction
         lastTouchFraction=fraction

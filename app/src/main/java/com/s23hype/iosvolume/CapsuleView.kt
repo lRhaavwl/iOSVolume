@@ -357,7 +357,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val rest=width/2f
         val cx=lerp(if(rightSide)width+w/2f else -w/2f,rest,vis)
         val cy=dp(40f)
-        shape.set(cx-w/2f-dp(12f)*max(elastic,0f)*vis,cy-h/2f,cx+w/2f+dp(12f)*max(-elastic,0f)*vis,cy+h/2f)
+        shape.set(cx-w/2f-dp(12f)*max(-elastic,0f)*vis,cy-h/2f,cx+w/2f+dp(12f)*max(elastic,0f)*vis,cy+h/2f)
         val radius=h/2f
         val opacity=(vis*255).toInt()
         val shader=backgroundShader
@@ -417,7 +417,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                 if(dragging) {
                     if(abs(e.y-downY)>dp(6f) || abs(e.x-downX)>dp(6f)) { hasDragged=true; removeCallbacks(longPress) }
                     if(hasDragged) {
-                        val raw=downLevel+if(horizontalBar)(downX-e.x)/dp(170f) else (downY-e.y)/dp(170f)
+                        val raw=downLevel+if(horizontalBar)(e.x-downX)/dp(170f) else (downY-e.y)/dp(170f)
                         val next=raw.coerceIn(0f,1f); val delta=next-target
                         stretchTarget=when {
                             raw>1f -> (1f-exp(-(raw-1f)*4f))

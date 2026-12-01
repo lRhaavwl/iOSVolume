@@ -201,7 +201,7 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
             val elastic=row.stretch.coerceIn(-1.1f,1.1f)
             rect.set(slot)
             rect.offset((if(right)1f else -1f)*dp(8f)*(1f-appear),dp(6f)*(1f-appear))
-            if(horizontalLayout){rect.left-=dp(4f)*max(elastic,0f);rect.right+=dp(4f)*max(-elastic,0f)}else{rect.top-=dp(9f)*max(elastic,0f);rect.bottom+=dp(8f)*max(-elastic,0f)}
+            if(horizontalLayout){rect.left-=dp(4f)*max(-elastic,0f);rect.right+=dp(4f)*max(elastic,0f)}else{rect.top-=dp(9f)*max(elastic,0f);rect.bottom+=dp(8f)*max(-elastic,0f)}
             rect.inset(dp(1.4f)*abs(elastic),0f)
             val rad=min(rect.width(),rect.height())/2
             val save=c.save();clip.reset();clip.addRoundRect(rect,rad,rad,Path.Direction.CW);c.clipPath(clip)
@@ -234,7 +234,7 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
     }
     private fun adjust(row:Row,x:Float,y:Float){
         val slot=slots[rows.indexOf(row)%4]
-        val raw=if(horizontalLayout)(slot.right-x)/slot.width().coerceAtLeast(1f) else (slot.bottom-y)/slot.height().coerceAtLeast(1f)
+        val raw=if(horizontalLayout)(x-slot.left)/slot.width().coerceAtLeast(1f) else (slot.bottom-y)/slot.height().coerceAtLeast(1f)
         val value=(raw.coerceIn(0f,1f)*100).roundToInt()
         row.stretchTarget=when{raw>1f->((raw-1f)*4f).coerceAtMost(1f);raw<0f->(raw*4f).coerceAtLeast(-1f);else->((value/100f-row.target)*5f).coerceIn(-1f,1f)}
         row.stretchUntil=SystemClock.uptimeMillis()+115L

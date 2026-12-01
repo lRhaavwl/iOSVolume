@@ -195,7 +195,7 @@ class MainActivity : Activity() {
         behavior.addView(text("Portrait volume style",13f,0xffc7d1df.toInt()))
         barStyle=GlassChoice(this,listOf("Default capsule","Stacked glass")){update(settings.copy(horizontalBar=it==1))}
         behavior.addView(barStyle,LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
-        behavior.addView(text("Stacked glass is portrait only. Landscape always uses the default capsule. Swipe left to raise volume.",12f,0xffaab7ca.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
+        behavior.addView(text("Stacked glass is portrait only. Landscape always uses the default capsule. Swipe right to raise volume.",12f,0xffaab7ca.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
         startup=GlassChoice(this,listOf("Thin first","Full first")){update(settings.copy(thinFirst=it==0))}
         behavior.addView(startup,LinearLayout.LayoutParams(-1,dp(45)))
         cyan=Switch(this).apply{
@@ -451,7 +451,7 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
             GlassMaterial.edge(c,p,capsule,rad,settings.sliderTheme,255,resources.displayMetrics.density)
             clip.reset();clip.addRoundRect(capsule,rad,rad,Path.Direction.CW)
             val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.makeHorizontal(capsule,level,settings.motion),p);liquid.horizontalParticles(c,capsule,level,settings.motion,1f)
-            val iconColor=if(settings.cyan)0xff00bed7.toInt()else if(level*barW>barW-barH*.54f)0xff777777.toInt() else Color.WHITE
+            val iconColor=if(settings.cyan)0xff00bed7.toInt()else if(level*barW>barH*.54f)0xff777777.toInt() else Color.WHITE
             speaker.draw(c,capsule.left+barH*.54f,capsule.centerY(),barH/58f*.84f,level,iconColor)
             c.restoreToCount(save);return
         }
