@@ -169,7 +169,7 @@ internal class GlassMixerView(
     private val appLenses=Array(4){LiquidMaterial(d)}
     private var capsuleTheme=appSettings.sliderTheme
     // The expanded mixer has one material for its background AND all tracks.
-    private var materialTheme=appSettings.mixerTheme
+    private var materialTheme=appSettings.resolvedMixerTheme
     private var heavyGlass=appSettings.glassStrength==1
     private val morphLens=LiquidMaterial(d)
     private var showSystemVolume=appSettings.showSystemVolume
@@ -204,7 +204,7 @@ internal class GlassMixerView(
     private var returnPageBlend=0f
     private val returnOrigin=RectF()
     private var returnStart=1f
-    private val appPage=AppVolumePage(this,audio,activity,right).apply{horizontalLayout=horizontalBar}.apply{configure(appSettings.appVolume && appSettings.showMixerTabs,appSettings.appPackages,appSettings.motion,appSettings.mixerTheme)
+    private val appPage=AppVolumePage(this,audio,activity,right).apply{horizontalLayout=horizontalBar}.apply{configure(appSettings.appVolume && appSettings.showMixerTabs,appSettings.appPackages,appSettings.motion,appSettings.resolvedMixerTheme)
         drawOpticalTrack={canvas,paint,rect,rad,alpha,index->
             drawSliderMaterial(canvas,paint,rect,rad,alpha,appLenses[index])
             true
@@ -215,7 +215,7 @@ internal class GlassMixerView(
     private val tabs=RectF()
     private var tabPressed=false
     fun setAppSettings(settings:VolumeSettings){
-        capsuleTheme=settings.sliderTheme;materialTheme=settings.mixerTheme;heavyGlass=settings.glassStrength==1;showSystemVolume=settings.showSystemVolume;showSoundModes=settings.showSoundModes;allowMediaDuringCalls=settings.mediaDuringCalls;appEnabled=settings.appVolume && settings.showMixerTabs;appPage.configure(appEnabled,settings.appPackages,settings.motion,settings.mixerTheme)
+        capsuleTheme=settings.sliderTheme;materialTheme=settings.resolvedMixerTheme;heavyGlass=settings.glassStrength==1;showSystemVolume=settings.showSystemVolume;showSoundModes=settings.showSoundModes;allowMediaDuringCalls=settings.mediaDuringCalls;appEnabled=settings.appVolume && settings.showMixerTabs;appPage.configure(appEnabled,settings.appPackages,settings.motion,settings.resolvedMixerTheme)
         if(!appEnabled && appsOpen)switchPage(false)
         if(active>=0 && !visibleStream(active)){active=-1;lastWritten=-1;lastTouchFraction=Float.NaN}
         refreshLevels(true);updateDescription()
@@ -388,16 +388,17 @@ internal class GlassMixerView(
         }
     }
     private fun calculateHorizontalLayout(){
-        val pad=dp(7f);val inner=dp(9f);val gap=dp(4f)
+        val pad=dp(7f);val inner=dp(11f);val gap=dp(5f)
         val order=(if(extraMediaVisible())listOf(0,5,1,2,3)else listOf(0,1,2,3))+(if(showSystemVolume)listOf(4)else emptyList())
         val tabH=if(appEnabled)dp(32f)else 0f
         val modeH=if(showSoundModes)dp(44f)+gap else 0f
         val maxH=(height-2*pad-2*inner-tabH-modeH-gap*(order.size-1)).coerceAtLeast(dp(1f))
-        val rowH=(maxH/order.size).coerceAtMost(dp(42f))
+        val rowH=(maxH/order.size).coerceAtMost(dp(54f))
         val sysH=2*inner+tabH+modeH+rowH*order.size+gap*(order.size-1)
-        val appH=if(appEnabled)dp(300f).coerceAtMost(height-2*pad)else sysH
+        val appH=if(appEnabled)dp(338f).coerceAtMost(height-2*pad)else sysH
         val panelH=mix(sysH,appH,pageBlend.coerceIn(0f,1f)).coerceAtMost(height-2*pad)
-        box.set(pad,pad,width-pad,pad+panelH)
+        val top=if(originSet)(originCapsule.centerY()-panelH/2f).coerceIn(pad,(height-pad-panelH).coerceAtLeast(pad))else pad
+        box.set(pad,top,width-pad,top+panelH)
         val left=box.left+inner;val right=box.right-inner
         tabs.set(left,box.top+dp(8f),right,box.top+dp(34f))
         rows.forEach{it.setEmpty()};tracks.forEach{it.setEmpty()}
@@ -427,7 +428,7 @@ internal class GlassMixerView(
         if(!optical){
             // Every non-refractive track samples the real live blur, not the
             // already-rendered parent background or a clear translucent tint.
-            GlassMaterial.surface(c,paint,r,rad,blurredBackdrop ?: if(materialTheme==2)backdrop else null,materialTheme,alpha,1f)
+            GlassMaterial.surface(c,paint,r,rad,if(materialTheme==2)backdrop else blurredBackdrop,materialTheme,alpha,1f)
             if(materialTheme==1){
                 paint.color=Color.argb((alpha*.12f).toInt(),230,238,250)
                 c.drawRoundRect(r,rad,rad,paint)
@@ -436,7 +437,7 @@ internal class GlassMixerView(
     }
     private fun drawPanelMaterial(c:Canvas,r:RectF,rad:Float,theme:Int,opacity:Int,lens:LiquidMaterial){
         if(theme!=2 || !lens.draw(c,p,r,rad,backdrop ?: blurredBackdrop,opacity,0x301c2331,volumeOptics=true,heavy=heavyGlass,softSource=blurredBackdrop))
-            GlassMaterial.surface(c,p,r,rad,blurredBackdrop ?: if(theme==2)backdrop else null,theme,opacity,1f)
+            GlassMaterial.surface(c,p,r,rad,if(theme==2)backdrop else blurredBackdrop,theme,opacity,1f)
         GlassMaterial.edge(c,p,r,rad,theme,opacity,d)
     }
     private fun prepareGeometry() {
@@ -466,7 +467,14 @@ internal class GlassMixerView(
         return Rect(kotlin.math.floor(box.left).toInt()+xy[0],kotlin.math.floor(box.top).toInt()+xy[1],
             kotlin.math.ceil(box.right).toInt()+xy[0],kotlin.math.ceil(box.bottom).toInt()+xy[1])
     }
+    var onRenderFailure:(()->Unit)?=null
+    private var renderFailed=false
     override fun dispatchDraw(c:Canvas) {
+        if(renderFailed)return
+        val checkpoint=c.save()
+        try{renderMixer(c)}catch(e:Throwable){renderFailed=true;android.util.Log.e("iOSVolume","Mixer draw failed; restoring capsule",e);post{onRenderFailure?.invoke() ?: close()}}finally{c.restoreToCount(checkpoint)}
+    }
+    private fun renderMixer(c:Canvas){
         super.dispatchDraw(c)
         if(disposed || width<dp(120f) || height<dp(200f)) return
         val drawStarted=System.nanoTime()
@@ -615,7 +623,7 @@ internal class GlassMixerView(
         liquid[i].horizontalParticles(c,r,f,motionStyle,alpha/255f)
         // One upright icon, anchored to the left cap; no stream labels.
         val x=r.left+r.height()*.55f;val y=r.centerY()
-        val scale=(r.height()/dp(46f)).coerceIn(.40f,.95f)
+        val scale=(r.height()/dp(54f)).coerceIn(.40f,1.05f)
         val light=if((i==0 || i==5)&&cyan)Color.argb(alpha,0,185,215)else Color.argb(alpha,242,242,245)
         val dark=if((i==0 || i==5)&&cyan)light else Color.argb(alpha,72,72,77)
         val e=c.save();c.clipOutPath(fill);drawIcon(c,if(i==5)8 else i,x,y,light,scale);c.restoreToCount(e)

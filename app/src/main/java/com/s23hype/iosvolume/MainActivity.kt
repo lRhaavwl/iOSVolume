@@ -20,6 +20,10 @@ import kotlin.math.*
 class MainActivity : Activity() {
     private lateinit var preview: PositionPreview
     private lateinit var side: GlassChoice
+    private lateinit var landscapeSide:GlassChoice
+    private lateinit var landscapeX:SeekBar
+    private lateinit var landscapeXLabel:TextView
+    private lateinit var matchMixer:Switch
     private lateinit var themeChoice: GlassChoice
     private lateinit var sliderChoice:GlassChoice
     private lateinit var backgroundChoice:GlassChoice
@@ -64,7 +68,7 @@ class MainActivity : Activity() {
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color))
         atmosphere.setMaterial(theme.toFloat(),blurSupported)
         glassViews.forEach{it.invalidate()}
-        listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,startup,barStyle,motion).forEach{it.material=theme.toFloat()}
+        listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,landscapeSide,startup,barStyle,motion).forEach{it.material=theme.toFloat()}
     }
     private fun animateTheme(target:Float){
         themeAnimator?.cancel()
@@ -77,14 +81,26 @@ class MainActivity : Activity() {
     private fun render(animate:Boolean=true){
         updating=true
         side.select(if(settings.right)1 else 0,animate)
+        val special=settings.horizontalBar
+        side.visibility=if(special)View.GONE else View.VISIBLE
+        landscapeSide.visibility=if(special)View.VISIBLE else View.GONE
+        landscapeX.visibility=if(special)View.VISIBLE else View.GONE
+        landscapeXLabel.visibility=if(special)View.VISIBLE else View.GONE
+        val x=settings.landscapePositionX
+        landscapeSide.select(if(x<.25f)0 else if(x>.75f)2 else 1,animate)
+        if(landscapeX.progress!=(x*100).toInt())landscapeX.progress=(x*100).toInt()
+        landscapeXLabel.text="Horizontal position · ${(x*100).toInt()}%"
         themeChoice.select(settings.theme,animate)
         sliderChoice.select(settings.sliderTheme,animate)
-        backgroundChoice.select(settings.mixerTheme,animate)
+        backgroundChoice.select(settings.resolvedMixerTheme,animate)
+        matchMixer.isChecked=settings.matchMixer
+        backgroundChoice.alpha=if(settings.matchMixer).65f else 1f
         strengthChoice.select(settings.glassStrength,animate)
         startup.select(if(settings.thinFirst)0 else 1,animate)
         barStyle.select(if(settings.horizontalBar)1 else 0,animate)
         motion.select(settings.motion,animate)
-        if(height.progress!=(settings.height*100).toInt())height.progress=(settings.height*100).toInt()
+        val y=if(special)settings.landscapeY else settings.height
+        if(height.progress!=(y*100).toInt())height.progress=(y*100).toInt()
         cyan.isChecked=settings.cyan
         appsEnabled.isChecked=settings.appVolume
         showTabs.isChecked=settings.showMixerTabs
@@ -167,7 +183,9 @@ class MainActivity : Activity() {
         sliderChoice=GlassChoice(this,listOf("Frosted","Live Blur","Liquid Glass")){update(settings.copy(volumeTheme=it))}
         volumeAppearance.addView(sliderChoice,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(8)})
         volumeAppearance.addView(text("System & Apps mixer (all sliders)",13f,0xffc7d1df.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14)})
-        backgroundChoice=GlassChoice(this,listOf("Frosted","Live Blur","Liquid Glass")){update(settings.copy(mixerTheme=it))}
+        matchMixer=Switch(this).apply{text="Match volume bar material";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(matchMixer=checked))}}
+        volumeAppearance.addView(matchMixer,LinearLayout.LayoutParams(-1,dp(48)))
+        backgroundChoice=GlassChoice(this,listOf("Frosted","Live Blur","Liquid Glass")){update(settings.copy(mixerTheme=it,matchMixer=false))}
         volumeAppearance.addView(backgroundChoice,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(8)})
         volumeAppearance.addView(text("Liquid Glass intensity",13f,0xffc7d1df.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14)})
         strengthChoice=GlassChoice(this,listOf("Soft","Heavy")){update(settings.copy(glassStrength=it))}
@@ -179,13 +197,27 @@ class MainActivity : Activity() {
         position.addView(demo,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(8)})
         side=GlassChoice(this,listOf("Left","Right")){update(settings.copy(right=it==1))}
         position.addView(side,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(12)})
+        landscapeSide=GlassChoice(this,listOf("Left","Center","Right")){update(settings.copy(landscapeX=it/2f))}
+        position.addView(landscapeSide,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(12)})
+        landscapeXLabel=text("Horizontal position",13f,0xffc7d1df.toInt())
+        position.addView(landscapeXLabel,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
+        landscapeX=SeekBar(this).apply{
+            max=100;contentDescription="Landscape horizontal position"
+            progressTintList=ColorStateList.valueOf(0xffd8e6ff.toInt());thumbTintList=ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser&&!updating)update(settings.copy(landscapeX=progress/100f),false)}
+                override fun onStartTrackingTouch(bar:SeekBar?){}
+                override fun onStopTrackingTouch(bar:SeekBar?){}
+            })
+        }
+        position.addView(landscapeX,LinearLayout.LayoutParams(-1,dp(40)))
         position.addView(text("Vertical position",13f,0xffc7d1df.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
         height=SeekBar(this).apply{
             max=100;contentDescription="Vertical position"
             progressTintList=ColorStateList.valueOf(0xffd8e6ff.toInt())
             thumbTintList=ColorStateList.valueOf(Color.WHITE)
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
-                override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser&&!updating)update(settings.copy(height=progress/100f),false)}
+                override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser&&!updating)update(if(settings.horizontalBar)settings.copy(landscapeY=progress/100f)else settings.copy(height=progress/100f),false)}
                 override fun onStartTrackingTouch(bar:SeekBar?){}
                 override fun onStopTrackingTouch(bar:SeekBar?){}
             })
@@ -229,7 +261,7 @@ class MainActivity : Activity() {
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         about.addView(action("Open source licenses"){showLicenses()},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         body.addView(text("Made by s23_hype",11f,0xffaab7ca.toInt()).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(20)})
-        for(choice in listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,startup,barStyle,motion)){
+        for(choice in listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,landscapeSide,startup,barStyle,motion)){
             choice.source={atmosphere.sourceFor(choice)};glassViews.add(choice)
         }
         val visibleGlass=Rect()
@@ -276,7 +308,7 @@ class MainActivity : Activity() {
 /** Real buttons remain accessible. A single moving highlight draws behind them. */
 private class GlassChoice(context:Context,labels:List<String>,private val changed:(Int)->Unit):LinearLayout(context){
     private val p=Paint(Paint.ANTI_ALIAS_FLAG)
-    private var current=0
+    private var current=-1
     private var position=0f
     private var animator:ValueAnimator?=null
     private val d=resources.displayMetrics.density
@@ -292,7 +324,7 @@ private class GlassChoice(context:Context,labels:List<String>,private val change
                 text=label;textSize=13f;gravity=Gravity.CENTER;setTextColor(Color.WHITE)
                 typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
                 isClickable=true;isFocusable=true
-                setOnClickListener{if(i!=current){performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);changed(i)}}
+                setOnClickListener{performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);changed(i)}
             }
             addView(button,LayoutParams(0,-1,1f))
         }
@@ -398,20 +430,21 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
     private var previousTime=0L
     init{liquid.reset(level);contentDescription="Volume position preview. Drag to reposition."}
     fun applySettings(next:VolumeSettings,animate:Boolean){
-        val changedPosition=next.right!=settings.right || next.height!=settings.height || next.thinFirst!=settings.thinFirst || next.horizontalBar!=settings.horizontalBar
+        val changedPosition=next.right!=settings.right || next.height!=settings.height || next.thinFirst!=settings.thinFirst || next.horizontalBar!=settings.horizontalBar || next.landscapePositionX!=settings.landscapePositionX || next.landscapeY!=settings.landscapeY
         if(next.horizontalBar!=settings.horizontalBar)wallpaper=null
         settings=next
-        val targetSide=if(next.right)1f else 0f
+        val targetSide=if(next.horizontalBar)next.landscapePositionX else if(next.right)1f else 0f
+        val targetY=if(next.horizontalBar)next.landscapeY else next.height
         val targetExpansion=if(next.thinFirst && !next.horizontalBar)0f else 1f
         if(!animate){
-            positionAnimator?.cancel();stopDemo();side=targetSide;vertical=next.height;expansion=targetExpansion;invalidate();return
+            positionAnimator?.cancel();stopDemo();side=targetSide;vertical=targetY;expansion=targetExpansion;invalidate();return
         }
         if(changedPosition){
             stopDemo();positionAnimator?.cancel()
             val x=side;val y=vertical;val e=expansion
             positionAnimator=ValueAnimator.ofFloat(0f,1f).apply{
                 duration=400;interpolator=PathInterpolator(.2f,.75f,.25f,1f)
-                addUpdateListener{val t=it.animatedValue as Float;side=x+(targetSide-x)*t;vertical=y+(next.height-y)*t;expansion=e+(targetExpansion-e)*t;invalidate()};start()
+                addUpdateListener{val t=it.animatedValue as Float;side=x+(targetSide-x)*t;vertical=y+(targetY-y)*t;expansion=e+(targetExpansion-e)*t;invalidate()};start()
             }
         }
         invalidate()
@@ -444,12 +477,12 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
         if(wallpaper==null)wallpaper=LinearGradient(phone.left,phone.top,phone.right,phone.bottom,intArrayOf(0xff25395b.toInt(),0xff746580.toInt(),0xff284f5c.toInt()),null,Shader.TileMode.CLAMP)
         p.shader=wallpaper;p.alpha=255;c.drawRoundRect(phone,radius,radius,p);p.shader=null
         p.style=Paint.Style.STROKE;p.strokeWidth=resources.displayMetrics.density;p.color=0x45ffffff;c.drawRoundRect(phone,radius,radius,p);p.style=Paint.Style.FILL
-        val barW=if(settings.horizontalBar)w*.20f*(1f+.065f*abs(stretch))*lerpDemo(.42f,1f,demoReveal) else w*(.027f+.132f*expansion)*(1f-.10f*abs(stretch))
-        val barH=if(settings.horizontalBar)h*.135f*lerpDemo(.46f,1f,demoReveal) else h*(.25f+.04f*abs(stretch))
+        val barW=if(settings.horizontalBar)w*.235f*(1f+.065f*abs(stretch))*lerpDemo(.42f,1f,demoReveal) else w*(.027f+.132f*expansion)*(1f-.10f*abs(stretch))
+        val barH=if(settings.horizontalBar)h*.17f*lerpDemo(.46f,1f,demoReveal) else h*(.25f+.04f*abs(stretch))
         val left=phone.left+w*.035f;val right=phone.right-barW-w*.035f
         val restX=left+(right-left)*side
-        val x=if(settings.horizontalBar)lerpDemo(if(side>.5f)phone.right else phone.left-barW,restX,demoReveal)else restX
-        val top=phone.top+h*.065f+(h*.83f-barH)*vertical
+        val x=if(settings.horizontalBar)lerpDemo(if(side>.75f)phone.right else if(side<.25f)phone.left-barW else restX,restX,demoReveal)else restX
+        val top=if(settings.horizontalBar)phone.top+(h-barH)*vertical else phone.top+h*.065f+(h*.83f-barH)*vertical
         capsule.set(x,top,x+barW,top+barH)
         if(settings.horizontalBar){
             if(demoReveal<=.005f)return
@@ -460,7 +493,7 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
             clip.reset();clip.addRoundRect(capsule,rad,rad,Path.Direction.CW)
             val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.makeHorizontal(capsule,level,settings.motion),p);liquid.horizontalParticles(c,capsule,level,settings.motion,1f)
             val iconColor=if(settings.cyan)0xff00bed7.toInt()else if(level*barW>barH*.54f)0xff777777.toInt() else Color.WHITE
-            speaker.draw(c,capsule.left+barH*.54f,capsule.centerY(),barH/46f*.72f,level,iconColor)
+            speaker.draw(c,capsule.left+barH*.54f,capsule.centerY(),barH/58f*.84f,level,iconColor)
             c.restoreToCount(save);c.restoreToCount(phoneClip);return
         }
         if(settings.sliderTheme!=2 || !materialLens.draw(c,p,capsule,barW/2,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1))
@@ -479,8 +512,14 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
             MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE->{
                 parent.requestDisallowInterceptTouchEvent(true)
                 val h=phone.height()
-                if(h>0){val centerOffset=if(settings.horizontalBar)h*.0675f else h*.125f;val range=if(settings.horizontalBar)h*.695f else h*.58f
-                    changed(settings.copy(right=e.x>phone.centerX(),height=((e.y-phone.top-h*.065f-centerOffset)/range).coerceIn(0f,1f)))}
+                if(h>0){
+                    if(settings.horizontalBar){
+                        val bw=phone.width()*.235f;val bh=h*.17f;val margin=phone.width()*.035f
+                        val x=((e.x-phone.left-margin-bw/2f)/(phone.width()-2*margin-bw).coerceAtLeast(1f)).coerceIn(0f,1f)
+                        val y=((e.y-phone.top-bh/2f)/(h-bh).coerceAtLeast(1f)).coerceIn(0f,1f)
+                        changed(settings.copy(landscapeX=x,landscapeY=y))
+                    }else changed(settings.copy(right=e.x>phone.centerX(),height=((e.y-phone.top-h*.065f-h*.125f)/(h*.58f)).coerceIn(0f,1f)))
+                }
                 return true
             }
             MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{parent.requestDisallowInterceptTouchEvent(false);performClick();return true}

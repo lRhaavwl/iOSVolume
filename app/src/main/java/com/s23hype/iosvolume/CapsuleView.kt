@@ -52,6 +52,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var cyan = false
     private var compactMode = false
     private var horizontalBar = false
+    private var horizontalAnchor=0f
     private var presses = 1
     private var handedOff = false
     var onExpandedByTouch: (() -> Unit)? = null
@@ -136,6 +137,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         if(horizontalBar!=settings.horizontalBar){
             horizontalBar=settings.horizontalBar;cancelGesture();compactMode=false;expandTarget=1f;expanded=1f;shapeVelocity=0f;start()
         }
+        horizontalAnchor=settings.landscapePositionX
         rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; materialTheme=settings.sliderTheme;heavyGlass=settings.glassStrength==1;backdropDirty=true;invalidate()
     }
     fun clearBackdrop() { frame = null; backgroundShader = null; rawShader=null; backdropDirty = true; invalidate() }
@@ -155,7 +157,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     }
     fun currentShape():RectF = RectF(shape)
     fun restingShape(value:Float, windowWidth:Int):RectF {
-        if(horizontalBar){val w=dp(144f);val h=dp(46f);val cx=windowWidth/2f;return RectF(cx-w/2f,dp(11f),cx+w/2f,dp(11f)+h)}
+        if(horizontalBar){val w=dp(170f);val h=dp(58f);val cx=windowWidth/2f;return RectF(cx-w/2f,dp(11f),cx+w/2f,dp(11f)+h)}
         val w=dp(58f)
         val cx=if(rightSide) windowWidth-dp(43f) else dp(43f)
         val bottom=dp(198f)
@@ -257,7 +259,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         super.onDraw(canvas)
         if (broken) return
         val drawStarted=System.nanoTime()
-        try { drawCapsule(canvas); cadence.record(drawStarted); if (!handedOff && !readyPosted && shown >= .32f && (if(horizontalBar)width >= dp(156f) && height >= dp(60f) else width >= dp(65f) && height >= dp(190f))) { readyPosted = true; post { frameReady(); readyPosted = false } } } catch (e: Throwable) { broken = true; android.util.Log.e("iOSVolume", "Glass shader failed", e); post { failure() } }
+        try { drawCapsule(canvas); cadence.record(drawStarted); if (!handedOff && !readyPosted && shown >= .32f && (if(horizontalBar)width >= dp(180f) && height >= dp(72f) else width >= dp(65f) && height >= dp(190f))) { readyPosted = true; post { frameReady(); readyPosted = false } } } catch (e: Throwable) { broken = true; android.util.Log.e("iOSVolume", "Glass shader failed", e); post { failure() } }
     }
     private fun drawCapsule(c: Canvas) {
         check(c.isHardwareAccelerated)
@@ -354,12 +356,13 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val elastic=stretch.coerceIn(-1f,1f)
         // Shrink toward the selected edge as the same reveal spring returns to zero.
         val exiting=showTarget==0f
-        val w=dp(144f)*lerp(if(exiting).42f else .70f,1f,vis)
-        val h=dp(46f)*lerp(if(exiting).46f else .78f,1f,vis)*(1f-.08f*holdSqueeze.coerceIn(0f,1f))
+        val w=dp(170f)*lerp(if(exiting).42f else .70f,1f,vis)
+        val h=dp(58f)*lerp(if(exiting).46f else .78f,1f,vis)*(1f-.08f*holdSqueeze.coerceIn(0f,1f))
         val rest=width/2f
         val travel=if(exiting)vis*vis*(3f-2f*vis) else vis
-        val cx=lerp(if(rightSide)width+w/2f else -w/2f,rest,travel)
-        val cy=dp(34f)
+        val startX=if(horizontalAnchor<.25f)-w/2f else if(horizontalAnchor>.75f)width+w/2f else rest
+        val cx=lerp(startX,rest,travel)
+        val cy=dp(40f)
         shape.set(cx-w/2f-dp(10f)*max(-elastic,0f)*vis,cy-h/2f,cx+w/2f+dp(10f)*max(elastic,0f)*vis,cy+h/2f)
         val radius=h/2f
         val opacity=(vis*255).toInt()
@@ -379,7 +382,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         c.restoreToCount(empty)
         p.color=Color.argb(opacity,250,250,248);c.drawPath(fill,p);liquid.horizontalParticles(c,shape,progress,motionStyle,vis)
         val ix=shape.left+h*.54f
-        val iconScale=dp(.72f)*(h/dp(46f)).coerceIn(.4f,1f)
+        val iconScale=dp(.84f)*(h/dp(58f)).coerceIn(.4f,1f)
         val light=if(cyan)Color.argb(opacity,0,185,215)else Color.argb(opacity,242,242,245)
         val dark=if(cyan)light else Color.argb(opacity,72,72,77)
         val e=c.save();c.clipOutPath(fill);speaker.draw(c,ix,cy,iconScale,level,light,audioGlyph);c.restoreToCount(e)
@@ -420,7 +423,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                 if(dragging) {
                     if(abs(e.y-downY)>dp(6f) || abs(e.x-downX)>dp(6f)) { hasDragged=true; removeCallbacks(longPress) }
                     if(hasDragged) {
-                        val raw=downLevel+if(horizontalBar)(e.x-downX)/dp(144f) else (downY-e.y)/dp(170f)
+                        val raw=downLevel+if(horizontalBar)(e.x-downX)/dp(170f) else (downY-e.y)/dp(170f)
                         val next=raw.coerceIn(0f,1f); val delta=next-target
                         stretchTarget=when {
                             raw>1f -> (1f-exp(-(raw-1f)*4f))

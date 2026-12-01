@@ -415,25 +415,26 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 if (closed || id != settingsSerial) return@post
                 // Geometry style is fixed for one transient HUD; the next key uses the new style.
                 val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar)else landscapeSettings(next)
-                val applied=if(mixer!=null) sessionStyle.copy(right=settings.right,height=settings.height) else sessionStyle
-                val moved = applied.right != settings.right || applied.height != settings.height
+                val applied=if(mixer!=null) sessionStyle.copy(right=settings.right,height=settings.height,landscapeX=settings.landscapeX,landscapeY=settings.landscapeY) else sessionStyle
+                val moved = applied.right != settings.right || applied.height != settings.height || applied.landscapePositionX!=settings.landscapePositionX || applied.landscapeY!=settings.landscapeY
+                val materialChanged=applied.sliderTheme!=settings.sliderTheme || applied.resolvedMixerTheme!=settings.resolvedMixerTheme
                 settings = applied;settingsLoaded=true
                 if (installed) {
                     capsule?.setStyle(settings)
                     if(stableSurface && moved)layoutCapsule()
                     mixer?.setMotion(settings.motion)
                     mixer?.setAppSettings(settings)
-                    if (moved && mixer==null) reposition()
+                    if (moved && mixer==null) reposition() else if(materialChanged)resetCapture()
                 } else { main.removeCallbacks(prepare); main.post(prepare) }
             }
         }
     }
     private fun reposition() {
         val w = window ?: return
-        val target = planned()
-        val bounds = screenBounds()
         serial++; pending = false; hasBackdrop = false; misses = 0
-        main.removeCallbacks(tick)
+        main.removeCallbacks(tick);main.removeCallbacks(captureTimeout)
+        // An old crop must never be reused after a position change.
+        lastGlassFrame=null;lastBlurFrame=null;lastGlassCrop.setEmpty()
         capsule?.clearBackdrop()
         try {
             w.attributes = WindowManager.LayoutParams().apply {
@@ -656,11 +657,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val root=decor ?: return
         val old=capsule ?: return
         try {
-            val view=GlassMixerView(dialog.context,audio,settings.right,settings.cyan,
+            val view=GlassMixerView(dialog.context,audio,if(settings.horizontalBar)settings.landscapePositionX>.5f else settings.right,settings.cyan,
                 { touchMixerTimeout() },{ closeMixer() },settings.motion,activeAudioStream,settings)
             val source=old.currentShape()
             val oldXY=IntArray(2);old.getLocationOnScreen(oldXY)
             mixer=view; mixerClosing=false; ignoreOpeningTouch=fromTouch
+            view.onRenderFailure={if(!closed && mixer===view)restoreCapsule(true)}
             val target=planned()
             if(source.isEmpty) source.set(old.restingShape(volume(),planned(true).width()))
             val actual=IntArray(2);root.getLocationOnScreen(actual)
@@ -938,14 +940,16 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun planned(forceCapsule:Boolean=false): Rect {
         val bounds = safeBounds()
         if(settings.horizontalBar){
-            val sw=px(180f).coerceAtMost(bounds.width());val sh=px(68f).coerceAtMost(bounds.height())
-            val mw=px(248f).coerceAtMost(bounds.width());val mh=px(350f).coerceAtMost(bounds.height())
-            val slotTop=bounds.top+((bounds.height()-sh).coerceAtLeast(0)*settings.height).toInt()
+            val sw=px(204f).coerceAtMost(bounds.width());val sh=px(80f).coerceAtMost(bounds.height())
+            val mw=px(300f).coerceAtMost(bounds.width());val mh=px(430f).coerceAtMost(bounds.height())
+            val x=settings.landscapePositionX;val y=settings.landscapeY
+            val slotLeft=bounds.left+((bounds.width()-sw)*x).toInt()
+            val slotTop=bounds.top+((bounds.height()-sh)*y).toInt()
             val small=forceCapsule || (!stableSurface && (mixer==null || restoringCapsule))
             val w=if(small)sw else mw;val h=if(small)sh else mh
-            // Keep the capsule at the selected height even when the larger window is clamped.
-            val top=if(small)slotTop else (slotTop-px(8f)).coerceIn(bounds.top,(bounds.bottom-mh).coerceAtLeast(bounds.top))
-            val left=if(settings.right)bounds.right-w else bounds.left
+            // Outer mixer bounds contain the selected capsule slot even at the edges.
+            val left=if(small)slotLeft else (slotLeft+(sw-mw)/2).coerceIn(bounds.left,bounds.right-mw)
+            val top=if(small)slotTop else (slotTop+(sh-mh)/2).coerceIn(bounds.top,bounds.bottom-mh)
             return Rect(left,top,left+w,top+h)
         }
         val minY = px(36f).coerceAtMost((bounds.height()-px(230f)).coerceAtLeast(0))
@@ -997,11 +1001,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val display = root.display?.displayId ?: 0
             pending = true; val id = ++serial
             val forMixer=mixer!=null
-            val optical=if(forMixer)settings.mixerTheme==2 ||
+            val optical=if(forMixer)settings.resolvedMixerTheme==2 ||
                 (settings.sliderTheme==2 && mixer?.isMorphing()==true) else settings.sliderTheme==2
             // In pure Liquid Glass the sharp frame is the complete optical input.
             // Only frost/blur (or mixed-material morphs) need a CPU blur texture.
-            val needsBlur=if(forMixer)settings.mixerTheme!=2 ||
+            val needsBlur=if(forMixer)settings.resolvedMixerTheme!=2 ||
                 (settings.sliderTheme!=2 && mixer?.isMorphing()==true) else settings.sliderTheme!=2
             val wanted=if(optical)captureScale.coerceAtLeast(.35f)else .30f
             val pixelLimit=if(optical){if(forMixer)360_000.0 else 125_000.0}else 160_000.0
@@ -1151,8 +1155,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val v = capsule ?: return
         val visible = Rect()
         if (!dialog.isShowing || !mediaOnly() || !v.isShown || !v.getGlobalVisibleRect(visible)
-            || (if(settings.horizontalBar)visible.width()<px(156f) || visible.height()<px(60f) else visible.width()<px(65f) || visible.height()<px(190f))
-            || root.alpha < .12f || (if(settings.horizontalBar)root.width<px(156f) || root.height<px(60f) else root.width<px(76f) || root.height<px(205f))) return
+            || (if(settings.horizontalBar)visible.width()<px(180f) || visible.height()<px(72f) else visible.width()<px(65f) || visible.height()<px(190f))
+            || root.alpha < .12f || (if(settings.horizontalBar)root.width<px(180f) || root.height<px(72f) else root.width<px(76f) || root.height<px(205f))) return
         // If Samsung moved or resized the dialog again, abort instead of hiding its UI.
         val screen = IntArray(2); root.getLocationOnScreen(screen)
         // Samsung's native entrance translation can be large. Validate the
