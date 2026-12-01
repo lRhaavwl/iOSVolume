@@ -22,6 +22,7 @@ import kotlin.math.*
 internal class WelcomeFlow(private val activity:Activity){
     companion object{
         private const val CHANNEL="https://t.me/s23_hype"
+        private const val BETA_NOTICE_VERSION=1
         fun openChannel(activity:Activity){
             runCatching{activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(CHANNEL)))}
                 .onFailure{Toast.makeText(activity,CHANNEL,Toast.LENGTH_LONG).show()}
@@ -34,8 +35,44 @@ internal class WelcomeFlow(private val activity:Activity){
     fun show(review:Boolean){
         if(activity.isFinishing || activity.isDestroyed)return
         if(review)privacy(true)
-        else if(prefs.getInt("privacy_version",0)<1)privacy(false)
+        else if(prefs.getInt("public_beta_notice",0)<BETA_NOTICE_VERSION)beta(false)
+        else continueOnboarding()
+    }
+    private fun continueOnboarding(){
+        if(prefs.getInt("privacy_version",0)<1)privacy(false)
         else if(!prefs.getBoolean("invite_seen",false))invite()
+        else dismiss()
+    }
+    fun reviewBeta(){beta(true)}
+    private fun beta(review:Boolean){
+        page(0,"Public Beta","iOSVolume · 0.9.0\nMade by s23_hype",!review){box->
+            val tag=label("EARLY ACCESS",11f,0xffb8eaff.toInt(),true).apply{
+                letterSpacing=.12f
+                background=GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0x222db6de);setStroke(dp(1),0x5588dfff)}
+                setPadding(dp(14),dp(7),dp(14),dp(7))
+            }
+            box.addView(tag,LinearLayout.LayoutParams(-2,-2).apply{gravity=Gravity.CENTER_HORIZONTAL;bottomMargin=dp(14)})
+            val info=label("This is an experimental SystemUI module. Some animations, glass effects and volume controls may behave differently across Samsung devices and One UI versions.\n\nEnable only System UI in LSPosed and restart once. If the module causes instability, disable it and restart your device.\n\nReport issues with your device model, One UI version and a screen recording (avoid sharing private content).",13f,0xffd0d7e3.toInt()).apply{gravity=Gravity.START;setLineSpacing(dp(3).toFloat(),1f)}
+            box.addView(info,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(12)})
+            if(review){
+                box.addView(button("Close",true){dismiss()},LinearLayout.LayoutParams(-1,dp(51)))
+            }else{
+                val consent=CheckBox(activity).apply{
+                    text="I understand this is a public beta.";textSize=13f;setTextColor(Color.WHITE)
+                    buttonTintList=ColorStateList.valueOf(0xff91d8eb.toInt())
+                }
+                box.addView(consent,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+                val enter=button("Confirm & continue",true){
+                    if(consent.isChecked){
+                        prefs.edit().putInt("public_beta_notice",BETA_NOTICE_VERSION).apply()
+                        continueOnboarding()
+                    }
+                }.apply{isEnabled=false;alpha=.45f}
+                consent.setOnCheckedChangeListener{_,checked->enter.isEnabled=checked;enter.alpha=if(checked)1f else .45f}
+                box.addView(enter,LinearLayout.LayoutParams(-1,dp(51)))
+                box.addView(button("Exit",false){dismiss();activity.finish()},LinearLayout.LayoutParams(-1,dp(45)).apply{topMargin=dp(8)})
+            }
+        }
     }
     private fun label(t:String,size:Float,color:Int=Color.WHITE,medium:Boolean=false)=TextView(activity).apply{
         text=t;textSize=size;setTextColor(color);gravity=Gravity.CENTER
@@ -107,6 +144,7 @@ internal class DepthEmblem(context:Context,private val kind:Int):View(context){
     private val rect=RectF()
     private val lens=LiquidMaterial(1f)
     private var phase=0f
+    private val emblemTheme=VolumeSettings.local(context).theme
     private var animator:ValueAnimator?=null
     override fun onAttachedToWindow(){
         super.onAttachedToWindow()
@@ -130,7 +168,7 @@ internal class DepthEmblem(context:Context,private val kind:Int):View(context){
             p.color=Color.argb(230,12+i*2,20+i*3,34+i*4);c.drawRoundRect(rect,23f,23f,p)
         }
         rect.set(-44f,-44f,44f,44f)
-        val theme=VolumeSettings.local(context).theme
+        val theme=emblemTheme
         if(theme!=2 || !lens.draw(c,p,rect,23f,source,255,0x20132137))
             GlassMaterial.surface(c,p,rect,23f,source,theme,255,1f)
         GlassMaterial.edge(c,p,rect,23f,theme,255,1f)

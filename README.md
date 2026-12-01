@@ -1,3 +1,17 @@
-# iOSVolume — 0.1.0-alpha
-Experimental Samsung SystemUI-only LSPosed module by s23_hype. Media volume only on the verified standard portrait dialog, with native fallback. Requires libxposed API 101/102 and Android 16+. Test on S23 first. Not tested on device; exact motion and performance are not verified. Enable only System UI scope and restart once. Disable if unstable.
-Based on GlassLayer 1.4.0 by drdisagree (revision bd2e7ceeace2ecf05703bf847901eecbf8b96ff5), GPLv3. AndroidLiquidGlass by Kyant, Apache 2.0. Live captures exclude the volume surface and do not save or transmit frames. Original licenses retained.
+# iOSVolume — 0.9.0 Public Beta
+
+Experimental Samsung SystemUI LSPosed module by [s23_hype](https://t.me/s23_hype).
+
+## Features
+- Adaptive volume capsule and thin edge rail with spring, wave and particle motion.
+- Optional landscape stacked-glass mixer with adjustable position.
+- Liquid Glass, Live Blur and Frosted materials.
+- System volume and supported Samsung per-app volume controls.
+- First-launch public beta confirmation, privacy information and optional Telegram invitation.
+
+## Installation and compatibility
+Requires Android 16+ and a compatible LSPosed/libxposed environment. Enable only System UI scope and restart once. Device and firmware support varies; use the stock panel fallback where necessary. Disable the module and restart if unstable. This is a public beta, not a guarantee of compatibility or 120 FPS on every device.
+
+Live screen samples are used in memory for glass effects; the module does not save or transmit frames. Report issues with device model, One UI version and relevant logs or a screen recording without private content.
+
+Based on GlassLayer 1.4.0 by drdisagree (revision bd2e7ceeace2ecf05703bf847901eecbf8b96ff5), GPLv3. AndroidLiquidGlass by Kyant, Apache 2.0. Original licenses retained.
