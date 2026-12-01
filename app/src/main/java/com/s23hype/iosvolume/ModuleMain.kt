@@ -384,7 +384,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val supported=mediaOnly()
             val stream=panelStream()
             val waiting=SystemClock.uptimeMillis()-startedAt<160L
-            if(supported || (stream<0 && waiting)) {
+            if(waiting && (supported || stream<0)) {
                 main.removeCallbacks(prepare);main.post(prepare)
                 firstDrawRoot?.postInvalidateOnAnimation()
                 false
@@ -421,15 +421,14 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun reposition() {
         val w = window ?: return
         val target = planned()
-        val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+        val bounds = screenBounds()
         serial++; pending = false; hasBackdrop = false; misses = 0
         main.removeCallbacks(tick)
         capsule?.clearBackdrop()
         try {
             w.attributes = WindowManager.LayoutParams().apply {
                 copyFrom(w.attributes)
-                gravity = Gravity.TOP or Gravity.LEFT
-                x = target.left-bounds.left; y = target.top-bounds.top
+                applyPlacement(this)
             }
             if (committed) main.postDelayed(tick, 90L)
         } catch (e: Throwable) { Log.e("iOSVolume", "Position update failed", e); close() }
@@ -438,6 +437,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private val sampleVolume = object : Runnable {
         override fun run() {
             if (closed || closing || !installed) return
+            // A rotation invalidates both the capture crop and the morph origin.
+            // End only this transient HUD; the next key opens in the new orientation.
+            if(installedBounds!=screenBounds()){dialog.dismiss();return}
             updateVolume()
             refreshRoute()
             mixer?.refreshLevels()
@@ -572,8 +574,50 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             main.postDelayed(postMixerDismiss,delay)
         }
     }
+    @Suppress("DEPRECATION")
+    private fun screenBounds():Rect{
+        val wm=dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val metrics=wm.currentWindowMetrics.bounds
+        val display=window?.decorView?.display ?: wm.defaultDisplay
+        val size=android.graphics.Point()
+        display.getRealSize(size)
+        return if(size.x>0 && size.y>0)Rect(0,0,size.x,size.y)else Rect(metrics)
+    }
+    private fun safeBounds():Rect{
+        val bounds=screenBounds()
+        val wm=dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val insets=runCatching{
+            wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+        }.getOrDefault(android.graphics.Insets.NONE)
+        val safe=Rect(bounds.left+insets.left,bounds.top+insets.top,bounds.right-insets.right,bounds.bottom-insets.bottom)
+        return if(safe.width()>=px(245f) && safe.height()>=px(250f))safe else bounds
+    }
+    private var installedBounds:Rect?=null
+    private fun applyPlacement(a:WindowManager.LayoutParams){
+        val bounds=screenBounds();val target=planned()
+        a.gravity=Gravity.TOP or Gravity.LEFT
+        a.x=target.left-bounds.left;a.y=target.top-bounds.top
+        a.width=target.width();a.height=target.height()
+        // Keep the HUD above the IME without stealing keyboard focus or resizing
+        // the underlying app. Explicit safeBounds already handles system bars.
+        a.flags=a.flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        a.softInputMode=(a.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        a.setFitInsetsTypes(0)
+        a.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    }
+    private fun placementMatches(a:WindowManager.LayoutParams,target:Rect,bounds:Rect):Boolean{
+        val flags=WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        return a.gravity==(Gravity.TOP or Gravity.LEFT) && a.x==target.left-bounds.left &&
+            a.y==target.top-bounds.top && a.width==target.width() && a.height==target.height() &&
+            a.flags and flags==flags && a.fitInsetsTypes==0 &&
+            a.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST==WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING &&
+            a.layoutInDisplayCutoutMode==WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    }
     private fun supportedWindow():Boolean{
-        val bounds=(dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+        val bounds=screenBounds()
         return bounds.width()>=px(245f) && bounds.height()>=px(250f)
     }
     private fun mixerAllowed() = VolumeRoute.supported(activeAudioStream) && !keyguard.isKeyguardLocked && supportedWindow()
@@ -740,7 +784,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var misses = 0
     private var installed = false
     private var committed = false
-    private val readinessTimeout = Runnable { if (!closed && !committed) { Log.w("iOSVolume", "No visible glass frame; restoring Samsung panel"); close() } }
+    private val readinessTimeout = Runnable {
+        if(!closed && !committed){
+            val xy=IntArray(2);decor?.getLocationOnScreen(xy)
+            Log.w("iOSVolume","Window handoff failed: display=${screenBounds()}, planned=${planned()}, actual=${xy[0]},${xy[1]}, root=${decor?.width}x${decor?.height}, stream=${panelStream()}; restoring Samsung panel")
+            close()
+        }
+    }
     private val tick = Runnable { capture() }
     private fun px(v: Float) = (density * v + .5f).toInt()
     private fun rememberState(state: Any?) {
@@ -803,7 +853,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 return
             }
             if (SystemClock.uptimeMillis() - startedAt < 1000L) main.postDelayed(prepare, 16L)
-            else stopWatchingFirstDraw()
+            else {
+                val panel=dialog.field("panelView")
+                val state=panel?.field("panelState") ?: latestState
+                Log.w("iOSVolume","Stock fallback: stream=${panelStream()}, display=${screenBounds()}, safe=${safeBounds()}, expanded=${state.call("isExpanded")}, dual=${state.call("isDualAudio")}, locked=${keyguard.isKeyguardLocked}")
+                stopWatchingFirstDraw()
+            }
         } catch (e: Throwable) { Log.e("iOSVolume", "Prepare failed", e); close() }
     }
     fun isActive(): Boolean = !closed
@@ -856,7 +911,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         }
     }
     private fun planned(forceCapsule:Boolean=false): Rect {
-        val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+        val bounds = safeBounds()
         val minY = px(36f).coerceAtMost((bounds.height()-px(230f)).coerceAtLeast(0))
         val maxY = (bounds.height()-px(230f)-px(24f)).coerceAtLeast(minY)
         val top = bounds.top + (minY+(maxY-minY)*settings.height).toInt()
@@ -885,7 +940,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val root = window?.decorView as? FrameLayout ?: run { close(); return }
             val surface = root.call("getViewRootImpl").call("getSurfaceControl") as? SurfaceControl
             if (surface == null || !surface.isValid) { retry(); return }
-            val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+            val bounds = screenBounds()
             val loc = IntArray(2); root.getLocationOnScreen(loc)
             val expected=planned()
             if(kotlin.math.abs(loc[0]-expected.left)>px(12f)) { pinWindow(); main.postDelayed(tick,48L); return }
@@ -1003,6 +1058,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         savedNativeTransform = floatArrayOf(root.translationX,root.translationY,root.scaleX,root.scaleY,root.alpha)
         decor = root
         installed = true
+        installedBounds=screenBounds()
         root.setPadding(0,0,0,0)
         root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
         capsule = v
@@ -1017,10 +1073,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         root.viewTreeObserver.addOnPreDrawListener(hideStock)
         w.attributes = WindowManager.LayoutParams().apply {
             copyFrom(w.attributes)
-            gravity = Gravity.TOP or Gravity.LEFT
-            val bounds = (dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
-            val target = planned()
-            x = target.left-bounds.left; y = target.top-bounds.top; width = target.width(); height = target.height()
+            applyPlacement(this)
             dimAmount = 0f
             flags = flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
             setBlurBehindRadius(0)
@@ -1032,7 +1085,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         root.translationX=0f; root.translationY=0f; root.scaleX=1f; root.scaleY=1f
         root.alpha=1f
         if (oldBlurRadius != null) w.setBackgroundBlurRadius(0)
-        main.postDelayed(readinessTimeout, 650L)
+        main.postDelayed(readinessTimeout, 850L)
         // The pre-draw gate starts the entrance only after the actual window reaches its chosen edge.
         root.postInvalidateOnAnimation()
         main.post(sampleVolume)
@@ -1078,11 +1131,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     fun ownsWindow(candidate:Any?):Boolean = installed && !closed && window===candidate
     fun constrainAttributes(a:WindowManager.LayoutParams) {
         if(!installed || closed)return
-        val bounds=(dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
-        val target=planned()
-        a.gravity=Gravity.TOP or Gravity.LEFT
-        a.x=target.left-bounds.left;a.y=target.top-bounds.top
-        a.width=target.width();a.height=target.height()
+        applyPlacement(a)
         a.flags=a.flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
         if(stableSurface || (mixer!=null && !restoringCapsule))a.flags=a.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         a.dimAmount=0f;a.setBlurBehindRadius(0);a.windowAnimations=0
@@ -1098,17 +1147,14 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         root.alpha=1f
         val now=SystemClock.uptimeMillis()
         lastPinnedAt=now
-        val bounds=(dialog.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+        val bounds=screenBounds()
         val target=planned()
         val a=w.attributes
         val clear=WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
         val mixerFlags=WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        if(a.gravity != (Gravity.TOP or Gravity.LEFT) || a.x!=target.left-bounds.left || a.y!=target.top-bounds.top ||
-            a.width!=target.width() || a.height!=target.height() || a.flags and clear != 0 || ((stableSurface || (mixer!=null && !restoringCapsule)) && (a.flags and mixerFlags)!=mixerFlags) || a.windowAnimations!=0 || a.dimAmount!=0f || a.blurBehindRadius!=0 || (requestedRefresh>0f && (a.preferredDisplayModeId!=0 || a.preferredRefreshRate!=requestedRefresh))) {
+        if(!placementMatches(a,target,bounds) || a.flags and clear != 0 || ((stableSurface || (mixer!=null && !restoringCapsule)) && (a.flags and mixerFlags)!=mixerFlags) || a.windowAnimations!=0 || a.dimAmount!=0f || a.blurBehindRadius!=0 || (requestedRefresh>0f && (a.preferredDisplayModeId!=0 || a.preferredRefreshRate!=requestedRefresh))) {
             w.attributes=WindowManager.LayoutParams().apply {
-                copyFrom(a); gravity=Gravity.TOP or Gravity.LEFT
-                x=target.left-bounds.left; y=target.top-bounds.top
-                width=target.width(); height=target.height()
+                copyFrom(a); applyPlacement(this)
                 flags=flags and clear.inv(); if(stableSurface || (mixer!=null && !restoringCapsule)) flags=flags or mixerFlags; dimAmount=0f; setBlurBehindRadius(0); windowAnimations=0
                 if(requestedRefresh>0f){preferredDisplayModeId=0;preferredRefreshRate=requestedRefresh}
             }
@@ -1208,6 +1254,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             }
             decor?.requestLayout(); decor?.invalidate()
         }
+        installedBounds=null
         installed = false; committed = false; decor = null
     }
 }
