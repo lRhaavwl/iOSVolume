@@ -64,7 +64,7 @@ class ModuleMain : XposedModule() {
             }
             hook(stop).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
                 val result = chain.proceed()
-                guarded { sessions.remove(chain.thisObject as Dialog)?.close() }
+                guarded { sessions.remove(chain.thisObject as Dialog)?.close(fromStop=true) }
                 result
             }
             hook(changed).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
@@ -84,7 +84,10 @@ class ModuleMain : XposedModule() {
                 if (dismiss.returnType == Void.TYPE && session?.ownsDismissAnimation() == true) {
                     guarded { if(!session.keepMixerOpen())session.animateClose() }
                     null
-                } else chain.proceed()
+                } else {
+                    guarded{session?.allowNativeExpansionExit()}
+                    chain.proceed()
+                }
             }
             hook(touch).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
                 val event = chain.args.firstOrNull() as? android.view.MotionEvent
@@ -156,10 +159,11 @@ class ModuleMain : XposedModule() {
                 }
                 hook(expandStop).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
                     val result=chain.proceed()
-                    guarded{sessions.remove(chain.thisObject as Dialog)?.close()}
+                    guarded{sessions.remove(chain.thisObject as Dialog)?.close(fromStop=true)}
                     result
                 }
                 hook(expandChange).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
+                    guarded{sessions[chain.thisObject as Dialog]?.observeExpandedExit(chain.args.firstOrNull())}
                     val result=chain.proceed()
                     guarded{
                         val dialog=chain.thisObject as Dialog
@@ -344,6 +348,28 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var savedNativeTransform: FloatArray? = null
     private var hasBackdrop = false
     private var closing = false
+    private var nativeExit=false
+    private val nativeExitTimeout=Runnable{if(nativeExit && !closed && dialog.isShowing)runCatching{dialog.dismiss()}}
+    private fun beginNativeExit(){
+        if(closed || !installed || !committed || nativeExit)return
+        nativeExit=true;closing=true;ownDismissAfterMixer=false
+        // The OEM owns this transition: do not pin alpha, scale or geometry.
+        serial++;pending=false
+        main.removeCallbacks(tick);main.removeCallbacks(captureTimeout);main.removeCallbacks(sampleVolume)
+        main.removeCallbacks(postMixerDismiss);main.removeCallbacks(mixerTimeout);main.removeCallbacks(finishDismiss)
+        capsule?.cancelGesture()
+        main.postDelayed(nativeExitTimeout,900L)
+    }
+    fun allowNativeExpansionExit(){if(nativeExpansionRequested())beginNativeExit()}
+    fun observeExpandedExit(state:Any?){
+        if(!nativeExpanded || state.call("isAnimating")==true)return
+        when(state.call("getStateType")?.toString()){
+            "STATE_DISMISS_VOLUME_PANEL","STATE_DISMISS","STATE_DISMISS_VOLUME_PANEL_COMPLETED",
+            "STATE_SETTINGS_BUTTON_CLICKED","STATE_OPEN_THEME_CHANGED","STATE_DUAL_PLAY_MODE_CHANGED",
+            "STATE_STATUS_MESSAGE_CLICKED","STATE_STATUS_LE_BROADCASTING_MESSAGE_CLICKED",
+            "STATE_FOLDER_STATE_CHANGED","STATE_ORIENTATION_CHANGED","STATE_COVER_STATE_CHANGED"->beginNativeExit()
+        }
+    }
     private var oldForeground: android.graphics.drawable.Drawable? = null
     private var oldBlurRadius: Int? = null
     private var startedAt = 0L
@@ -406,7 +432,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         keepHudForKey()
     }
     fun keyPulse(stream:Int) {
-        if(closed || stockOnly || stream!=panelStream() || !dialog.isShowing)return
+        if(closed || stockOnly || nativeExit || stream!=panelStream() || !dialog.isShowing)return
         if(lockTransition()){dialog.dismiss();return}
         if(closing)reviveForKey()
         val now=SystemClock.uptimeMillis()
@@ -466,7 +492,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             cachedSettings = next
             haveCachedSettings=true
             main.post {
-                if (closed || id != settingsSerial) return@post
+                if (closed || nativeExit || id != settingsSerial) return@post
                 // Geometry style is fixed for one transient HUD; the next key uses the new style.
                 val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar)else landscapeSettings(next)
                 val applied=if(mixer!=null) sessionStyle.copy(right=settings.right,height=settings.height,landscapeX=settings.landscapeX,landscapeY=settings.landscapeY) else sessionStyle
@@ -516,7 +542,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private val hideStock = ViewTreeObserver.OnPreDrawListener {
         if (installed && !closed) {
-            try { suppressNative(); pinWindow() }
+            try { suppressNative(); if(!nativeExit)pinWindow() }
             catch (e: Throwable) { Log.e("iOSVolume", "Window stabilization failed", e); main.post { close() } }
         }
         true
@@ -716,7 +742,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         return bounds.width()>=px(245f) && bounds.height()>=px(250f)
     }
     private fun mixerAllowed() = VolumeRoute.supported(activeAudioStream) && !locked() && supportedWindow()
-    fun ownsDismissAnimation():Boolean=installed && !closed && !nativeExpansionRequested()
+    fun ownsDismissAnimation():Boolean=installed && !closed && !nativeExit && !nativeExpansionRequested()
     private fun nativeExpansionRequested():Boolean=!nativeExpanded && (dialog.field("panelView")?.field("panelState") ?: latestState).call("isExpanded")==true
     fun keepMixerOpen(): Boolean = !closed && !closing &&
         (if(mixer!=null) mixerAllowed() && SystemClock.uptimeMillis()<mixerDeadline else ownDismissAfterMixer && mediaOnly())
@@ -761,13 +787,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 // No WindowManager resize: the two renderers share screen coordinates.
                 root.requestLayout();root.postInvalidateOnAnimation()
                 resetCapture()
-                view.postOnAnimation{if(!closed && mixer===view && !mixerClosing)view.open()}
+                view.postOnAnimation{if(!closed && !nativeExit && mixer===view && !mixerClosing)view.open()}
                 return
             }
             val startAt=SystemClock.uptimeMillis()
             val gate=object:ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw():Boolean {
-                    if(closed || mixer!==view || mixerClosing) {
+                    if(closed || nativeExit || mixer!==view || mixerClosing) {
                         root.viewTreeObserver.removeOnPreDrawListener(this);return true
                     }
                     val xy=IntArray(2);root.getLocationOnScreen(xy)
@@ -778,12 +804,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                         pinWindow();root.postInvalidateOnAnimation();return false
                     }
                     root.viewTreeObserver.removeOnPreDrawListener(this)
-                    if(!ready) { main.post { if(mixer===view && !closed){if(nativeExpanded)dialog.dismiss() else restoreCapsule(true)} };return false }
+                    if(!ready) { main.post { if(mixer===view && !closed && !nativeExit){if(nativeExpanded)dialog.dismiss() else restoreCapsule(true)} };return false }
                     // Anchor the first visible frame to actual screen coordinates.
                     val corrected=android.graphics.RectF(source)
                     corrected.offset((target.left-xy[0]).toFloat(),(target.top-xy[1]).toFloat())
                     view.setOrigin(corrected,old.displayedLevel())
-                    view.postOnAnimation { if(!closed && mixer===view && !mixerClosing)view.open() }
+                    view.postOnAnimation { if(!closed && !nativeExit && mixer===view && !mixerClosing)view.open() }
                     return true
                 }
             }
@@ -811,7 +837,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             else rect.offset((target.left-current.left).toFloat(),(target.top-current.top).toFloat())
             view.setOrigin(rect,volume())
         }
-        view.closeAnimated { if(!closed && mixer===view){if(nativeExpanded)dialog.dismiss() else restoreCapsule(true)} }
+        view.closeAnimated { if(!closed && !nativeExit && mixer===view){if(nativeExpanded)dialog.dismiss() else restoreCapsule(true)} }
     }
     private fun restoreCapsule(scheduleDismiss:Boolean, compact:Boolean = false) {
         val view=mixer ?: return
@@ -1183,7 +1209,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         } catch (e: Exception) { Log.w("iOSVolume", "Capture failed; retaining last valid material", e); pending=false;serial++;main.removeCallbacks(captureTimeout);retry() }
     }
     private fun retry() {
-        if(locked() || installedLocked)return
+        if(closed || closing || locked() || installedLocked)return
         if (++misses >= 3 && !hasBackdrop) {
             Log.w("iOSVolume", "Capture unavailable; retaining visible translucent capsule")
             main.postDelayed(tick, 400L)
@@ -1307,9 +1333,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             // Mixer opens only on an explicit hold on the capsule.
         } catch (e: Throwable) { Log.e("iOSVolume", "Handoff failed", e); close() }
     }
-    fun ownsWindow(candidate:Any?):Boolean = installed && !closed && window===candidate
+    fun ownsWindow(candidate:Any?):Boolean = installed && !closed && !nativeExit && window===candidate
     fun constrainAttributes(a:WindowManager.LayoutParams) {
-        if(!installed || closed)return
+        if(!installed || closed || nativeExit)return
         applyPlacement(a)
         if(installedLocked)return
         a.flags=a.flags and (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND).inv()
@@ -1318,6 +1344,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(requestedRefresh>0f){a.preferredDisplayModeId=0;a.preferredRefreshRate=requestedRefresh}
     }
     private fun pinWindow() {
+        if(nativeExit || closed)return
         val w=window ?: return
         val root=decor ?: return
         if(installedLocked){
@@ -1366,6 +1393,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     fun touch(event: android.view.MotionEvent): Boolean {
         val v = capsule ?: return false
         if (!committed || closed) return false
+        if(nativeExit)return true
         if(lockTransition()){dialog.dismiss();return true}
         if(mixer==null && !mediaOnly())return false
         if(nativeExpanded && mixer==null)return true
@@ -1395,7 +1423,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         } catch (e: Throwable) { Log.e("iOSVolume","Touch failed",e); close(); false }
     }
     private fun reviveForKey(){
-        if(!closing || !committed || closed)return
+        if(!closing || !committed || closed || nativeExit)return
         closing=false
         main.removeCallbacks(finishDismiss)
         capsule?.reopen()
@@ -1415,12 +1443,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         // The native dismiss animator must not change the root during our exit.
         main.removeCallbacks(finishDismiss);main.postDelayed(finishDismiss,if(settings.horizontalBar && capsule?.isCompact()!=true)400L else 650L)
     }
-    fun close() {
+    fun close(fromStop:Boolean=false) {
         if (closed) return
-        val dismissCustom=(committed || entranceStarted) && dialog.isShowing
+        val dismissCustom=!fromStop && (committed || entranceStarted) && dialog.isShowing
         // Never expose the restored native children in an active custom session.
         closed = true; pending = false; serial++; frameTiming.detach();main.removeCallbacks(captureTimeout);main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume)
-        main.removeCallbacks(mixerTimeout); main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss)
+        main.removeCallbacks(mixerTimeout); main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss);main.removeCallbacks(nativeExitTimeout)
         ownDismissAfterMixer=false
         if(dismissCustom)runCatching{dialog.dismiss()}.onFailure{Log.w("iOSVolume","Custom dismissal failed",it)}
         mixer?.dispose(); mixer?.let { decor?.removeView(it) }; mixer=null
