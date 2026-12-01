@@ -19,8 +19,8 @@ internal class GlassMixerView(
 ):android.widget.FrameLayout(context) {
     private val d=resources.displayMetrics.density
     private fun dp(v:Float)=v*d
-    private val names=arrayOf(if(VolumeRoute.isCall(primaryStream))"Call" else "Media","Ringtone","Alarm","Notifications","System")
-    private val streams=intArrayOf(primaryStream,AudioManager.STREAM_RING,AudioManager.STREAM_ALARM,AudioManager.STREAM_NOTIFICATION,AudioManager.STREAM_SYSTEM)
+    private val names=arrayOf(if(VolumeRoute.isCall(primaryStream))"Call" else "Media","Ringtone","Alarm","Notifications","System","Media")
+    private val streams=intArrayOf(primaryStream,AudioManager.STREAM_RING,AudioManager.STREAM_ALARM,AudioManager.STREAM_NOTIFICATION,AudioManager.STREAM_SYSTEM,AudioManager.STREAM_MUSIC)
     private val levels=FloatArray(streams.size)
     private val maxima=IntArray(streams.size)
     private val minima=IntArray(streams.size)
@@ -86,11 +86,11 @@ internal class GlassMixerView(
     private val borderColors=intArrayOf(0x88ffffff.toInt(),0x22777780,0x55444450,0x77ffffff)
     private val borderStops=floatArrayOf(0f,.24f,.76f,1f)
     private val drawn=FloatArray(streams.size)
-    private val liquid=Array(4){LiquidFill()}
-    private val stretch=FloatArray(5)
-    private val stretchVelocity=FloatArray(5)
-    private val stretchTarget=FloatArray(5)
-    private val stretchUntil=LongArray(5)
+    private val liquid=Array(streams.size){LiquidFill()}
+    private val stretch=FloatArray(streams.size)
+    private val stretchVelocity=FloatArray(streams.size)
+    private val stretchTarget=FloatArray(streams.size)
+    private val stretchUntil=LongArray(streams.size)
     private var lastTouchFraction=Float.NaN
     private fun stretchPulse(i:Int, amount:Float) {
         stretchTarget[i]=amount.coerceIn(-1f,1f)
@@ -124,7 +124,7 @@ internal class GlassMixerView(
                 else {stretch[i]=0f;stretchVelocity[i]=0f}
                 val delta=levels[i]-drawn[i]
                 if(abs(delta)>.001f){drawn[i]+=delta*(1f-exp(-dt*18f));moving=true}else drawn[i]=levels[i]
-                if(i<4 && liquid[i].advance(drawn[i],dt))moving=true
+                if(i!=4 && liquid[i].advance(drawn[i],dt))moving=true
             }
             invalidate()
             if(moving)postOnAnimation(this)else levelAnimating=false
@@ -160,7 +160,7 @@ internal class GlassMixerView(
     private var failed=false
     private val glyph=SpeakerGlyph()
     private val materialLens=LiquidMaterial(d)
-    private val trackLenses=Array(4){LiquidMaterial(d)}
+    private val trackLenses=Array(streams.size){LiquidMaterial(d)}
     private val appLenses=Array(4){LiquidMaterial(d)}
     private var capsuleTheme=appSettings.sliderTheme
     // The expanded mixer has one material for its background AND all tracks.
@@ -169,6 +169,9 @@ internal class GlassMixerView(
     private val morphLens=LiquidMaterial(d)
     private var showSystemVolume=appSettings.showSystemVolume
     private var showSoundModes=appSettings.showSoundModes
+    private var allowMediaDuringCalls=appSettings.mediaDuringCalls
+    private fun extraMediaVisible()=allowMediaDuringCalls && VolumeRoute.isCall(streams[0]) && maxima[5]>0
+    private fun visibleStream(i:Int)=when(i){4->showSystemVolume;5->extraMediaVisible();else->true}
     private var appEnabled=appSettings.appVolume && appSettings.showMixerTabs
     private var returning=false
     private var returnPageBlend=0f
@@ -185,10 +188,11 @@ internal class GlassMixerView(
     private val tabs=RectF()
     private var tabPressed=false
     fun setAppSettings(settings:VolumeSettings){
-        capsuleTheme=settings.sliderTheme;materialTheme=settings.mixerTheme;heavyGlass=settings.glassStrength==1;showSystemVolume=settings.showSystemVolume;showSoundModes=settings.showSoundModes;appEnabled=settings.appVolume && settings.showMixerTabs;appPage.configure(appEnabled,settings.appPackages,settings.motion,settings.mixerTheme)
+        capsuleTheme=settings.sliderTheme;materialTheme=settings.mixerTheme;heavyGlass=settings.glassStrength==1;showSystemVolume=settings.showSystemVolume;showSoundModes=settings.showSoundModes;allowMediaDuringCalls=settings.mediaDuringCalls;appEnabled=settings.appVolume && settings.showMixerTabs;appPage.configure(appEnabled,settings.appPackages,settings.motion,settings.mixerTheme)
         glassSurface.postInvalidateOnAnimation()
         if(!appEnabled && appsOpen)switchPage(false)
-        if(!showSystemVolume && active==4)active=-1
+        if(active>=0 && !visibleStream(active)){active=-1;lastWritten=-1;lastTouchFraction=Float.NaN}
+        refreshLevels(true);updateDescription()
         if(!showSoundModes){modePress=-1;modeDragging=false}
         invalidate()
     }
@@ -219,16 +223,16 @@ internal class GlassMixerView(
         glassSurface.setLayerType(View.LAYER_TYPE_HARDWARE,null)
         glassSurface.importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(glassSurface,android.widget.FrameLayout.LayoutParams(-1,-1))
-        isClickable=true; updateDescription()
+        isClickable=true
         runCatching { View::class.java.getMethod("setRequestedFrameRate",Float::class.javaPrimitiveType).invoke(this,120f) }
         for(i in streams.indices) {
             maxima[i]=runCatching { audio.getStreamMaxVolume(streams[i]) }.getOrDefault(1).coerceAtLeast(1)
             minima[i]=runCatching { audio.getStreamMinVolume(streams[i]) }.getOrDefault(0).coerceIn(0,maxima[i])
         }
-        refreshLevels(true)
+        refreshLevels(true);updateDescription()
     }
     private fun updateDescription(){
-        contentDescription="Sound mixer: "+names.joinToString(", ")
+        contentDescription="Sound mixer: "+names.filterIndexed{i,_->visibleStream(i)}.joinToString(", ")
     }
     fun setPrimaryStream(stream:Int){
         if(!VolumeRoute.supported(stream) || streams[0]==stream)return
@@ -243,7 +247,8 @@ internal class GlassMixerView(
         val level=runCatching{audio.getStreamVolume(stream)}.getOrDefault(minima[0]).toFloat()/max
         levels[0]=level;drawn[0]=level;liquid[0].reset(level)
         stretch[0]=0f;stretchVelocity[0]=0f;stretchTarget[0]=0f;stretchUntil[0]=0L
-        updateDescription();invalidate()
+        if(active==5 && !extraMediaVisible()){active=-1;lastWritten=-1;lastTouchFraction=Float.NaN}
+        refreshLevels(true);updateDescription();invalidate()
     }
     fun refreshLevels(force:Boolean=false) {
         val now=android.os.SystemClock.uptimeMillis()
@@ -260,14 +265,14 @@ internal class GlassMixerView(
             if(abs(modeTarget-selected)>.001f)moveSelection(selected)
         }
         for(i in streams.indices) {
-            if(i==active) continue
+            if(i==active || (i==5 && !extraMediaVisible())) continue
             val n=runCatching { audio.getStreamVolume(streams[i]) }.getOrDefault((levels[i]*maxima[i]).roundToInt()).toFloat()/maxima[i]
             if(abs(n-levels[i])>.001f) {
                 if(!firstLevels)stretchPulse(i,((n-levels[i])*7f).coerceIn(-1f,1f))
                 levels[i]=n.coerceIn(0f,1f); dirty=true
             }
         }
-        if(firstLevels){levels.copyInto(drawn);for(i in 0..3)liquid[i].reset(drawn[i]);firstLevels=false}
+        if(firstLevels){levels.copyInto(drawn);for(i in streams.indices)if(i!=4)liquid[i].reset(drawn[i]);firstLevels=false}
         if(dirty) animateLevels()
     }
     fun setBackdrop(bitmap:Bitmap,rect:Rect,x:Float,y:Float,blurred:Bitmap?=null) {
@@ -318,10 +323,15 @@ internal class GlassMixerView(
         val modeH=if(showSoundModes)dp(53f) else 0f
         val systemH=if(showSystemVolume)dp(42f) else 0f
         val sliderBottom=bottom-modeH-systemH-(if(showSoundModes)gap else 0f)-(if(showSystemVolume)gap else 0f)
-        val w=(right-left-gap*3)/4f
-        for(i in 0..3) {
-            val x=left+(if(this.right)3-i else i)*(w+gap)
-            rows[i].set(x,top,x+w,sliderBottom)
+        val vertical=if(extraMediaVisible())intArrayOf(0,5,1,2,3)else intArrayOf(0,1,2,3)
+        val count=vertical.size
+        val spacing=if(count==5)dp(6f) else gap
+        val w=(right-left-spacing*(count-1))/count
+        val sliderTop=if(count==5)top+dp(18f) else top
+        rows[5].setEmpty();tracks[5].setEmpty()
+        for((slot,i) in vertical.withIndex()){
+            val x=left+(if(this.right)count-1-slot else slot)*(w+spacing)
+            rows[i].set(x,sliderTop,x+w,sliderBottom)
             tracks[i].set(rows[i])
         }
         if(showSystemVolume){
@@ -408,9 +418,9 @@ internal class GlassMixerView(
         if(blend<.999f){
         val layer=if(blend>.001f)c.saveLayerAlpha(box,(255*(1f-blend)).toInt())else -1
         for(i in rows.indices) {
-            if(i==4 && !showSystemVolume)continue
+            if(!visibleStream(i))continue
             if(closingPrimaryOnly && i!=0)continue
-            val order=i
+            val order=if(i==5)1 else if(extraMediaVisible() && i in 1..3)i+1 else i
             val reveal=((a-.14f-order*.06f)/(.78f-order*.06f)).coerceIn(0f,1f)
             val exit=if(returning)((closeProgress-.42f-order*.045f)/(.58f-order*.045f)).coerceIn(0f,1f) else reveal
             val appear=if(i==0)1f else exit*exit*(3f-2f*exit)
@@ -428,7 +438,7 @@ internal class GlassMixerView(
             }
             val r=drawRow;val tr=drawTrack
             val elastic=stretch[i].coerceIn(-1.1f,1.1f)*a
-            if(i<4) {
+            if(i!=4) {
                 // Anchor opposite cap, preserve real pill geometry and icon alignment.
                 r.top-=dp(9f)*max(elastic,0f)
                 r.bottom+=dp(8f)*max(-elastic,0f)
@@ -439,7 +449,7 @@ internal class GlassMixerView(
             }
             val f=if(i==0)mix(originVolume,drawn[i],a).coerceIn(0f,1f) else drawn[i].coerceIn(0f,1f)
             val alpha=(appear*255).toInt()
-            if(i<4) {
+            if(i!=4) {
                 val rad=r.width()*.5f
                 // Same capsule treatment as the original volume panel: clear lens,
                 // straight fill boundary, rounded ends and a bottom anchored symbol.
@@ -461,10 +471,16 @@ internal class GlassMixerView(
                 // Draw the symbol in both clipped regions for correct contrast at any volume.
                 val save=c.save();path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW);c.clipPath(path)
                 if(f<.999f){val top=c.save();c.clipOutPath(fillPath)
-                    drawIcon(c,i,r.centerX(),iy,if(i==0 && cyan)Color.argb(alpha,0,185,215) else Color.argb(alpha,242,242,245),if(i==0)mix(.84f/.72f,1f,a) else 1f);c.restoreToCount(top)}
+                    drawIcon(c,if(i==5)8 else i,r.centerX(),iy,if((i==0 || i==5) && cyan)Color.argb(alpha,0,185,215) else Color.argb(alpha,242,242,245),if(i==0)mix(.84f/.72f,1f,a) else 1f);c.restoreToCount(top)}
                 if(f>.001f){val low=c.save();c.clipPath(fillPath)
-                    drawIcon(c,i,r.centerX(),iy,if(i==0 && cyan)Color.argb(alpha,0,185,215) else Color.argb(alpha,72,72,77),if(i==0)mix(.84f/.72f,1f,a) else 1f);c.restoreToCount(low)}
+                    drawIcon(c,if(i==5)8 else i,r.centerX(),iy,if((i==0 || i==5) && cyan)Color.argb(alpha,0,185,215) else Color.argb(alpha,72,72,77),if(i==0)mix(.84f/.72f,1f,a) else 1f);c.restoreToCount(low)}
                 c.restoreToCount(save)
+                if(extraMediaVisible()){
+                    val labelAlpha=(alpha*a).toInt().coerceIn(0,255)
+                    text.textAlign=Paint.Align.CENTER;text.textSize=dp(9f);text.color=Color.argb(labelAlpha,245,245,250)
+                    val label=when(i){0->"Call";5->"Media";1->"Ring";2->"Alarm";else->"Notif."}
+                    c.drawText(label,r.centerX(),rows[i].top-dp(5f),text)
+                }
             } else {
                 // No separate card around System; the icon, label and track sit on the parent glass.
                 drawIcon(c,4,r.left+dp(17f),r.centerY(),Color.argb(alpha,240,240,243),.95f)
@@ -514,6 +530,7 @@ internal class GlassMixerView(
     fun setAudioGlyph(icon:AudioGlyph){if(audioGlyph!=icon){audioGlyph=icon;invalidate()}}
     private fun drawIcon(c:Canvas,i:Int,x:Float,y:Float,color:Int,scale:Float=1f) {
         if(i==0){glyph.draw(c,x,y,dp(.72f)*scale,drawn[0],color,audioGlyph);return}
+        if(i==8){glyph.draw(c,x,y,dp(.64f)*scale,drawn[5],color,AudioGlyph.SPEAKER);return}
         val save=c.save();c.translate(x,y);c.scale(d*scale,d*scale)
         p.color=color;p.style=Paint.Style.FILL;p.strokeCap=Paint.Cap.ROUND;p.strokeJoin=Paint.Join.ROUND
         iconPath.reset()
@@ -552,10 +569,10 @@ internal class GlassMixerView(
         c.drawPath(iconPath,p);c.drawCircle(0f,-7.1f,1.6f,p);c.drawOval(-2.2f,7f,2.2f,9.1f,p)
     }
     private fun adjust(x:Float,y:Float) {
-        if(active !in streams.indices)return
+        if(active !in streams.indices || !visibleStream(active))return
         val i=active; val tr=tracks[i]
         if(tr.width()<=0f)return
-        val raw=if(i<4) (tr.bottom-y)/tr.height().coerceAtLeast(1f) else (x-tr.left)/tr.width()
+        val raw=if(i!=4) (tr.bottom-y)/tr.height().coerceAtLeast(1f) else (x-tr.left)/tr.width()
         val fraction=raw.coerceIn(0f,1f)
         val delta=if(lastTouchFraction.isNaN())fraction-levels[i] else fraction-lastTouchFraction
         lastTouchFraction=fraction
@@ -590,7 +607,7 @@ internal class GlassMixerView(
                 lastWritten=-1;lastTouchFraction=Float.NaN
                 modePress=if(showSoundModes)modeCells.indexOfFirst{it.contains(x,y)}else -1
                 modeDownX=x;modeDownY=y;modeDragging=false
-                active=if(modePress>=0) -1 else rows.indices.firstOrNull{(it!=4 || showSystemVolume) && rows[it].contains(x,y)} ?: -1
+                active=if(modePress>=0) -1 else rows.indices.firstOrNull{visibleStream(it) && rows[it].contains(x,y)} ?: -1
                 if(active>=0)adjust(x,y)
             }
             MotionEvent.ACTION_MOVE -> {

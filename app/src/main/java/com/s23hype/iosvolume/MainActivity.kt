@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var showTabs:Switch
     private lateinit var showSystem:Switch
     private lateinit var showModes:Switch
+    private lateinit var mediaDuringCalls:Switch
     private lateinit var body: LinearLayout
     private lateinit var atmosphere: SettingsAtmosphere
     private val panels=mutableListOf<LinearLayout>()
@@ -87,6 +88,7 @@ class MainActivity : Activity() {
         showTabs.isChecked=settings.showMixerTabs
         showSystem.isChecked=settings.showSystemVolume
         showModes.isChecked=settings.showSoundModes
+        mediaDuringCalls.isChecked=settings.mediaDuringCalls
         chooseApps.isEnabled=settings.appVolume
         chooseApps.alpha=if(settings.appVolume)1f else .45f
         chooseApps.text="Choose apps · ${settings.appPackages.size}"
@@ -193,6 +195,12 @@ class MainActivity : Activity() {
             text="Cyan speaker icon";setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(cyan=checked))}
         }
         behavior.addView(cyan,LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(5)})
+        mediaDuringCalls=Switch(this).apply{
+            text="Media volume during calls";setTextColor(Color.WHITE)
+            setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(mediaDuringCalls=checked))}
+        }
+        behavior.addView(mediaDuringCalls,LinearLayout.LayoutParams(-1,dp(52)))
+        behavior.addView(text("Adds a separate Media slider to the expanded mixer when call volume is active.",12f,0xffaab7ca.toInt()))
         val animations=section("Animation style")
         motion=GlassChoice(this,listOf("Classic","Wave","Particles")){update(settings.copy(motion=it));preview.playDemo()}
         animations.addView(motion,LinearLayout.LayoutParams(-1,dp(48)))
