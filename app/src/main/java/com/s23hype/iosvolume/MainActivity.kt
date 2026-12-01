@@ -33,6 +33,9 @@ class MainActivity : Activity() {
     private lateinit var refractionLabel:TextView
     private lateinit var blurRadiusLabel:TextView
     private lateinit var liquidBlur:Switch
+    private lateinit var glowChoice:GlassChoice
+    private lateinit var glowSlider:SeekBar
+    private lateinit var glowLabel:TextView
     private lateinit var startup: GlassChoice
     private lateinit var barStyle: GlassChoice
     private lateinit var motion: GlassChoice
@@ -73,7 +76,7 @@ class MainActivity : Activity() {
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color))
         atmosphere.setMaterial(theme.toFloat(),blurSupported)
         glassViews.forEach{it.invalidate()}
-        listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,landscapeSide,startup,barStyle,motion).forEach{it.material=theme.toFloat()}
+        listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,landscapeSide,startup,barStyle,motion,glowChoice).forEach{it.material=theme.toFloat()}
     }
     private fun animateTheme(target:Float){
         themeAnimator?.cancel()
@@ -106,6 +109,11 @@ class MainActivity : Activity() {
         refractionLabel.text="Refraction · ${settings.refractionPercent}%"
         blurRadiusLabel.text="Blur radius · ${settings.blurRadiusDp} dp"
         liquidBlur.isChecked=settings.liquidBlur
+        glowChoice.select(settings.glowStyle,animate)
+        glowSlider.progress=settings.glowIntensity
+        glowSlider.isEnabled=settings.glowStyle!=0
+        glowSlider.alpha=if(settings.glowStyle!=0)1f else .45f
+        glowLabel.text="Glow intensity · ${settings.glowIntensity}%"
         startup.select(if(settings.thinFirst)0 else 1,animate)
         barStyle.select(if(settings.horizontalBar)1 else 0,animate)
         motion.select(settings.motion,animate)
@@ -225,6 +233,14 @@ class MainActivity : Activity() {
         optics.addView(blurRadiusSlider,LinearLayout.LayoutParams(-1,dp(44)))
         optics.addView(text("Blur radius applies to Live Blur, Frosted and optional Liquid Glass blur. Higher blur can affect performance. Refraction follows your Soft / Heavy preset.",12f,0xffaab7ca.toInt()))
         optics.addView(action("Reset glass & blur"){update(settings.copy(refractionPercent=100,blurRadiusDp=10,liquidBlur=false))},LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(8)})
+        val lighting=section("Edge glow")
+        glowChoice=GlassChoice(this,listOf("Off","Ice","Aurora")){update(settings.copy(glowStyle=it))}
+        lighting.addView(glowChoice,LinearLayout.LayoutParams(-1,dp(46)))
+        glowLabel=text("Glow intensity",13f,0xffc7d1df.toInt())
+        lighting.addView(glowLabel,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+        glowSlider=tuningSlider(100,"Glow intensity"){update(settings.copy(glowIntensity=it),false)}
+        lighting.addView(glowSlider,LinearLayout.LayoutParams(-1,dp(44)))
+        lighting.addView(text("Sound Assistant-inspired lighting follows the spring, volume level and shrinking edge rail. Works with all materials.",12f,0xffaab7ca.toInt()))
         val position=section("Volume preview")
         preview=PositionPreview(this){next->update(next,false)}
         position.addView(preview,LinearLayout.LayoutParams(-1,dp(238)))
@@ -292,13 +308,13 @@ class MainActivity : Activity() {
         chooseApps=action("Choose apps"){pickApps()}
         apps.addView(chooseApps,LinearLayout.LayoutParams(-1,dp(44)))
         val about=section("About")
-        about.addView(text("0.9.1 · Public Beta",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        about.addView(text("0.9.2 · Public Beta",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
         about.addView(action("Public Beta information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.reviewBeta()},LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
         about.addView(action("Telegram · @s23_hype"){WelcomeFlow.openChannel(this)},LinearLayout.LayoutParams(-1,dp(46)))
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         about.addView(action("Open source licenses"){showLicenses()},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         body.addView(text("Made by s23_hype",11f,0xffaab7ca.toInt()).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(20)})
-        for(choice in listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,landscapeSide,startup,barStyle,motion)){
+        for(choice in listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,landscapeSide,startup,barStyle,motion,glowChoice)){
             choice.source={atmosphere.sourceFor(choice)};glassViews.add(choice)
         }
         val visibleGlass=Rect()
@@ -455,6 +471,7 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
     private val speaker=SpeakerGlyph()
     private val liquid=LiquidFill()
     private val materialLens=LiquidMaterial(resources.displayMetrics.density)
+    private val edgeGlow=EdgeGlow(resources.displayMetrics.density)
     private var side=.0f
     private var vertical=.24f
     private var expansion=1f
@@ -502,7 +519,7 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
     fun applySettings(next:VolumeSettings,animate:Boolean){
         val changedPosition=next.right!=settings.right || next.height!=settings.height || next.thinFirst!=settings.thinFirst || next.horizontalBar!=settings.horizontalBar || next.landscapePositionX!=settings.landscapePositionX || next.landscapeY!=settings.landscapeY
         if(next.horizontalBar!=settings.horizontalBar)clearPreview()
-        settings=next;materialLens.configure(settings)
+        settings=next;materialLens.configure(settings);edgeGlow.configure(settings)
         val targetSide=if(next.horizontalBar)next.landscapePositionX else if(next.right)1f else 0f
         val targetY=if(next.horizontalBar)next.landscapeY else next.height
         val targetExpansion=if(next.thinFirst)0f else 1f
@@ -559,20 +576,25 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
             if(demoReveal<=.005f)return
             val phoneClip=c.save();clip.reset();clip.addRoundRect(phone,radius,radius,Path.Direction.CW);c.clipPath(clip)
             val rad=barH/2f
+            edgeGlow.halo(c,capsule,rad,true,demoReveal,expansion,level,abs(stretch).coerceIn(0f,1f))
             if(settings.sliderTheme!=2 || expansion<.20f || !materialLens.draw(c,p,capsule,rad,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1,softSource=blurredWallpaper)) GlassMaterial.surface(c,p,capsule,rad,if(settings.sliderTheme!=2 || settings.liquidBlur)blurredWallpaper else wallpaper,settings.sliderTheme,255,expansion)
             GlassMaterial.edge(c,p,capsule,rad,settings.sliderTheme,(255*expansion).toInt(),resources.displayMetrics.density)
             clip.reset();clip.addRoundRect(capsule,rad,rad,Path.Direction.CW)
             val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.makeHorizontal(capsule,level,settings.motion),p);if(expansion>.35f)liquid.horizontalParticles(c,capsule,level,settings.motion,expansion)
             val iconColor=if(settings.cyan)0xff00bed7.toInt()else if(level*barW>barH*.54f)0xff777777.toInt() else Color.WHITE
             if(expansion>.35f){val q=((expansion-.35f)/.65f).coerceIn(0f,1f);val alpha=(255*q*q*(3f-2f*q)).toInt();speaker.draw(c,capsule.left+barH*.54f,capsule.centerY(),barH/58f*.84f,level,(iconColor and 0x00ffffff) or (alpha shl 24))}
-            c.restoreToCount(save);c.restoreToCount(phoneClip);return
+            c.restoreToCount(save)
+            edgeGlow.rim(c,capsule,rad,true,demoReveal,expansion,level,abs(stretch).coerceIn(0f,1f))
+            c.restoreToCount(phoneClip);return
         }
+        edgeGlow.halo(c,capsule,barW/2,false,1f,expansion,level,abs(stretch).coerceIn(0f,1f))
         if(settings.sliderTheme!=2 || !materialLens.draw(c,p,capsule,barW/2,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1,softSource=blurredWallpaper))
             GlassMaterial.surface(c,p,capsule,barW/2,if(settings.sliderTheme!=2 || settings.liquidBlur)blurredWallpaper else wallpaper,settings.sliderTheme,255,expansion)
         GlassMaterial.edge(c,p,capsule,barW/2,settings.sliderTheme,255,resources.displayMetrics.density)
         clip.reset();clip.addRoundRect(capsule,barW/2,barW/2,Path.Direction.CW)
         val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.make(capsule,level,settings.motion),p)
         liquid.particles(c,capsule,level,settings.motion,1f);c.restoreToCount(save)
+        edgeGlow.rim(c,capsule,barW/2,false,1f,expansion,level,abs(stretch).coerceIn(0f,1f))
         if(expansion>.35f){
             val color=if(settings.cyan)0xff00bed7.toInt()else 0xff777777.toInt()
             speaker.draw(c,capsule.centerX(),capsule.bottom-barH*.19f,barW/(if(settings.horizontalBar)40f else 58f)*(if(settings.horizontalBar).68f else .90f),level,color)

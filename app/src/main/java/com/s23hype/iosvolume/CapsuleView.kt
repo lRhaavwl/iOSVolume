@@ -22,6 +22,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var heavyGlass=false
     private var liquidBlur=false
     private val liquidMaterial=LiquidMaterial(d)
+    private val edgeGlow=EdgeGlow(d)
     private var waveMoving=false
     private val edgePath = Path()
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -140,7 +141,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             horizontalBar=settings.horizontalBar;cancelGesture();compactMode=false;expandTarget=1f;expanded=1f;shapeVelocity=0f;start()
         }
         horizontalAnchor=settings.landscapePositionX;horizontalVerticalAnchor=settings.landscapeY
-        rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; materialTheme=settings.sliderTheme;heavyGlass=settings.glassStrength==1;liquidBlur=settings.liquidBlur && settings.blurRadiusDp>0;liquidMaterial.configure(settings);backdropDirty=true;invalidate()
+        rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; materialTheme=settings.sliderTheme;heavyGlass=settings.glassStrength==1;liquidBlur=settings.liquidBlur && settings.blurRadiusDp>0;liquidMaterial.configure(settings);edgeGlow.configure(settings);backdropDirty=true;invalidate()
     }
     fun clearBackdrop() { frame = null; backgroundShader = null; rawShader=null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
@@ -295,6 +296,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         shape.set(centerX-actualW*.5f,cy-actualH*.5f,centerX+actualW*.5f,cy+actualH*.5f)
         val h = shape.height()
         val radius = actualW*.5f
+        val glowPulse=(abs(elastic)*.52f+abs(shapeVelocity)*.08f+edgePulse*.35f).coerceIn(0f,1f)
+        edgeGlow.halo(c,shape,radius,false,vis,expansion,progress,glowPulse)
         clip.reset(); clip.addRoundRect(shape,radius,radius,Path.Direction.CW)
         val shader = backgroundShader
         val saved = c.save()
@@ -337,6 +340,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         if(expansion>.35f)liquid.particles(c,shape,progress,motionStyle,vis*expansion)
         c.restoreToCount(saved)
         GlassMaterial.edge(c,p,shape,radius,materialTheme,(vis*255*expansion).toInt(),d)
+        edgeGlow.rim(c,shape,radius,false,vis,expansion,progress,glowPulse)
         lastShape.set(shape)
         if (expansion>.35f && vis>.01f) {
             val iconReveal=((expansion-.35f)/.65f).coerceIn(0f,1f)
@@ -375,6 +379,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val right=(cx+w/2f+dp(10f)*strength*max(elastic,0f)*vis).coerceAtMost(if(vis>.99f)width.toFloat() else width*2f)
         shape.set(left,cy-h/2f,right,cy+h/2f)
         val radius=h/2f
+        val glowPulse=(abs(elastic)*.52f+abs(shapeVelocity)*.08f+edgePulse*.35f).coerceIn(0f,1f)
+        edgeGlow.halo(c,shape,radius,true,vis,expansion,progress,glowPulse)
         val opacity=(vis*255).toInt()
         val shader=backgroundShader
         val oldX=loc[0];val oldY=loc[1];getLocationOnScreen(loc)
@@ -409,7 +415,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             val f=c.save();c.clipPath(fill);speaker.draw(c,ix,cy,iconScale,level,dark,audioGlyph);c.restoreToCount(f)
         }
         c.restoreToCount(saved)
-        GlassMaterial.edge(c,p,shape,radius,materialTheme,(opacity*expansion).toInt(),d);lastShape.set(shape)
+        GlassMaterial.edge(c,p,shape,radius,materialTheme,(opacity*expansion).toInt(),d)
+        edgeGlow.rim(c,shape,radius,true,vis,expansion,progress,glowPulse);lastShape.set(shape)
     }
     private fun drawEdgePulse(c: Canvas, expansion: Float, vis: Float, cy: Float) {
         // A short, inward-curving screen-edge response, separate from the slider.

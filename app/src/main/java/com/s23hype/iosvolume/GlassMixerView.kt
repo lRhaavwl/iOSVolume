@@ -173,8 +173,9 @@ internal class GlassMixerView(
     private var heavyGlass=appSettings.glassStrength==1
     private var liquidBlur=appSettings.liquidBlur && appSettings.blurRadiusDp>0
     private val morphLens=LiquidMaterial(d)
+    private val edgeGlow=EdgeGlow(d)
     private fun configureOptics(settings:VolumeSettings){
-        materialLens.configure(settings);morphLens.configure(settings)
+        materialLens.configure(settings);morphLens.configure(settings);edgeGlow.configure(settings)
         trackLenses.forEach{it.configure(settings)};appLenses.forEach{it.configure(settings)}
         liquidBlur=settings.liquidBlur && settings.blurRadiusDp>0
     }
@@ -489,7 +490,11 @@ internal class GlassMixerView(
         prepareGeometry()
         updateBackdropMatrix()
         val a=progress.coerceIn(0f,1f)
+        val glowAmount=1f-.76f*a
+        val glowLevel=mix(originVolume,drawn[0],a).coerceIn(0f,1f)
+        edgeGlow.halo(c,drawBox,corner,horizontalBar,glowAmount,1f,glowLevel,0f)
         glass(c,drawBox,corner,0,Color.argb(175,25,26,33),255)
+        edgeGlow.rim(c,drawBox,corner,horizontalBar,glowAmount,1f,glowLevel,0f)
         shaderDirty=false
         val transform=c.save()
         val outer=c.save()
