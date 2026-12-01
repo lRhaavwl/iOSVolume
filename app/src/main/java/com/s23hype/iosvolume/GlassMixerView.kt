@@ -125,7 +125,7 @@ internal class GlassMixerView(
                 else {stretch[i]=0f;stretchVelocity[i]=0f}
                 val delta=levels[i]-drawn[i]
                 if(abs(delta)>.001f){drawn[i]+=delta*(1f-exp(-dt*18f));moving=true}else drawn[i]=levels[i]
-                if(i!=4 && liquid[i].advance(drawn[i],dt))moving=true
+                if((i!=4 || horizontalBar) && liquid[i].advance(drawn[i],dt))moving=true
             }
             invalidate()
             if(moving)postOnAnimation(this)else levelAnimating=false
@@ -293,7 +293,7 @@ internal class GlassMixerView(
                 levels[i]=n.coerceIn(0f,1f); dirty=true
             }
         }
-        if(firstLevels){levels.copyInto(drawn);for(i in streams.indices)if(i!=4)liquid[i].reset(drawn[i]);firstLevels=false}
+        if(firstLevels){levels.copyInto(drawn);for(i in streams.indices)if(i!=4 || horizontalBar)liquid[i].reset(drawn[i]);firstLevels=false}
         if(dirty) animateLevels()
     }
     fun setBackdrop(bitmap:Bitmap,rect:Rect,x:Float,y:Float,blurred:Bitmap?=null) {
@@ -393,7 +393,7 @@ internal class GlassMixerView(
         val tabH=if(appEnabled)dp(34f)else 0f
         val modeH=if(showSoundModes)dp(48f)+gap else 0f
         val maxH=(height-2*pad-2*inner-tabH-modeH-gap*(order.size-1)).coerceAtLeast(dp(1f))
-        val rowH=(maxH/order.size).coerceAtMost(dp(48f))
+        val rowH=(maxH/order.size).coerceAtMost(dp(54f))
         val sysH=2*inner+tabH+modeH+rowH*order.size+gap*(order.size-1)
         val appH=if(appEnabled)dp(338f).coerceAtMost(height-2*pad)else sysH
         val panelH=mix(sysH,appH,pageBlend.coerceIn(0f,1f)).coerceAtMost(height-2*pad)
@@ -511,7 +511,7 @@ internal class GlassMixerView(
                 r.inset(r.width()*shrink*.5f,r.height()*shrink*.5f)
             }
             if(horizontalBar){
-                r.left-=dp(5f)*max(elastic,0f);r.right+=dp(5f)*max(-elastic,0f);r.inset(0f,dp(.8f)*abs(elastic));tr.set(r)
+                r.left-=dp(7f)*max(elastic,0f);r.right+=dp(7f)*max(-elastic,0f);r.inset(0f,dp(.8f)*abs(elastic));tr.set(r)
             }else if(i!=4) {
                 // Anchor opposite cap, preserve real pill geometry and icon alignment.
                 r.top-=dp(9f)*max(elastic,0f)
@@ -524,7 +524,7 @@ internal class GlassMixerView(
             val f=if(i==0)mix(originVolume,drawn[i],a).coerceIn(0f,1f) else drawn[i].coerceIn(0f,1f)
             val alpha=(appear*255).toInt()
             if(horizontalBar){
-                drawHorizontalRow(c,r,i,f,alpha,a)
+                drawHorizontalRow(c,r,i,f,alpha)
             }else if(i!=4) {
                 val rad=r.width()*.5f
                 // Same capsule treatment as the original volume panel: clear lens,
@@ -603,28 +603,23 @@ internal class GlassMixerView(
         c.restoreToCount(transform)
         cadence.record(drawStarted)
     }
-    private val horizontalFill=Path()
-    private fun drawHorizontalRow(c:Canvas,r:RectF,i:Int,f:Float,alpha:Int,morph:Float){
+    private fun drawHorizontalRow(c:Canvas,r:RectF,i:Int,f:Float,alpha:Int){
         if(r.isEmpty)return
         val rad=min(r.width(),r.height())*.5f
-        val fillLeft=r.right-r.width()*f
-        horizontalFill.reset();if(f>0f)horizontalFill.addRect(fillLeft,r.top,r.right,r.bottom,Path.Direction.CW)
+        val fill=liquid[i].makeHorizontal(r,f,motionStyle)
         path.reset();path.addRoundRect(r,rad,rad,Path.Direction.CW)
         val saved=c.save();c.clipPath(path)
-        val empty=c.save();c.clipOutPath(horizontalFill)
+        val empty=c.save();c.clipOutPath(fill)
         glass(c,r,rad,i+1,Color.argb(75,30,31,37),alpha);c.restoreToCount(empty)
-        p.color=Color.argb(alpha,250,250,248);c.drawPath(horizontalFill,p)
+        p.color=Color.argb(alpha,250,250,248);c.drawPath(fill,p)
+        liquid[i].horizontalParticles(c,r,f,motionStyle,alpha/255f)
+        // One upright icon, anchored to the right cap; no stream labels.
         val x=r.right-r.height()*.55f;val y=r.centerY()
-        val scale=(r.height()/dp(48f)).coerceIn(.42f,1.05f)
+        val scale=(r.height()/dp(54f)).coerceIn(.42f,1.05f)
         val light=if((i==0 || i==5)&&cyan)Color.argb(alpha,0,185,215)else Color.argb(alpha,242,242,245)
         val dark=if((i==0 || i==5)&&cyan)light else Color.argb(alpha,72,72,77)
-        val labelAlpha=(alpha*(if(i==0)morph else 1f)).toInt().coerceIn(0,255)
-        text.textAlign=Paint.Align.LEFT;text.textSize=dp(12f).coerceAtMost(r.height()*.40f)
-        val lx=r.left+rad*.65f;val ly=y-(text.ascent()+text.descent())/2f
-        val e=c.save();c.clipOutPath(horizontalFill)
-        drawIcon(c,if(i==5)8 else i,x,y,light,scale);text.color=Color.argb(labelAlpha,245,245,248);c.drawText(names[i],lx,ly,text);c.restoreToCount(e)
-        val v=c.save();c.clipPath(horizontalFill)
-        drawIcon(c,if(i==5)8 else i,x,y,dark,scale);text.color=Color.argb(labelAlpha,65,65,72);c.drawText(names[i],lx,ly,text);c.restoreToCount(v)
+        val e=c.save();c.clipOutPath(fill);drawIcon(c,if(i==5)8 else i,x,y,light,scale);c.restoreToCount(e)
+        val v=c.save();c.clipPath(fill);drawIcon(c,if(i==5)8 else i,x,y,dark,scale);c.restoreToCount(v)
         c.restoreToCount(saved);GlassMaterial.edge(c,p,r,rad,materialTheme,alpha,d)
     }
     private var audioGlyph=AudioGlyph.SPEAKER

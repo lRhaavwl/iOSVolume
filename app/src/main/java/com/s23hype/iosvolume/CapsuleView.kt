@@ -351,12 +351,13 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private fun drawHorizontal(c:Canvas){
         val vis=shown.coerceIn(0f,1f)
         val progress=level.coerceIn(0f,1f)
+        val elastic=stretch.coerceIn(-1f,1f)
         val w=dp(170f)*lerp(.82f,1f,vis)
         val h=dp(58f)*(1f-.08f*holdSqueeze.coerceIn(0f,1f))
         val rest=width/2f
         val cx=lerp(if(rightSide)width+w/2f else -w/2f,rest,vis)
         val cy=dp(40f)
-        shape.set(cx-w/2f,cy-h/2f,cx+w/2f,cy+h/2f)
+        shape.set(cx-w/2f-dp(12f)*max(elastic,0f)*vis,cy-h/2f,cx+w/2f+dp(12f)*max(-elastic,0f)*vis,cy+h/2f)
         val radius=h/2f
         val opacity=(vis*255).toInt()
         val shader=backgroundShader
@@ -366,21 +367,20 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             matrix.setScale(1f/scale,1f/scaleY);matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat());rawShader?.setLocalMatrix(matrix)
             matrix.setScale(1f/blurScaleX,1f/blurScaleY);matrix.postTranslate(crop.left-loc[0].toFloat(),crop.top-loc[1].toFloat());shader?.setLocalMatrix(matrix);backdropDirty=false
         }
-        val fillLeft=shape.right-w*progress
         clip.reset();clip.addRoundRect(shape,radius,radius,Path.Direction.CW)
-        thinFill.reset();if(progress>0f)thinFill.addRect(fillLeft,shape.top,shape.right,shape.bottom,Path.Direction.CW)
+        val fill=liquid.makeHorizontal(shape,progress,motionStyle)
         val saved=c.save();c.clipPath(clip)
-        val empty=c.save();c.clipOutPath(thinFill)
+        val empty=c.save();c.clipOutPath(fill)
         if(materialTheme!=2 || !liquidMaterial.draw(c,p,shape,radius,rawShader ?: shader,opacity,0x301c2331,volumeOptics=true,heavy=heavyGlass,softSource=shader))
             GlassMaterial.surface(c,p,shape,radius,shader ?: if(materialTheme==2)rawShader else null,materialTheme,opacity,1f)
         c.restoreToCount(empty)
-        p.color=Color.argb(opacity,250,250,248);c.drawPath(thinFill,p)
+        p.color=Color.argb(opacity,250,250,248);c.drawPath(fill,p);liquid.horizontalParticles(c,shape,progress,motionStyle,vis)
         val ix=shape.right-h*.54f
         val iconScale=dp(.84f)
         val light=if(cyan)Color.argb(opacity,0,185,215)else Color.argb(opacity,242,242,245)
         val dark=if(cyan)light else Color.argb(opacity,72,72,77)
-        val e=c.save();c.clipOutPath(thinFill);speaker.draw(c,ix,cy,iconScale,level,light,audioGlyph);c.restoreToCount(e)
-        val f=c.save();c.clipPath(thinFill);speaker.draw(c,ix,cy,iconScale,level,dark,audioGlyph);c.restoreToCount(f)
+        val e=c.save();c.clipOutPath(fill);speaker.draw(c,ix,cy,iconScale,level,light,audioGlyph);c.restoreToCount(e)
+        val f=c.save();c.clipPath(fill);speaker.draw(c,ix,cy,iconScale,level,dark,audioGlyph);c.restoreToCount(f)
         c.restoreToCount(saved)
         GlassMaterial.edge(c,p,shape,radius,materialTheme,opacity,d);lastShape.set(shape)
     }

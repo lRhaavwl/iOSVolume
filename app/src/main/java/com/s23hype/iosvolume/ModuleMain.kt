@@ -376,7 +376,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         keepHudForKey()
         if(installed)updateVolume()
     }
-    private var settings = cachedSettings
+    // Resolve the preference once per HUD from physical display geometry, not app orientation.
+    private fun portraitSettings(source:VolumeSettings):VolumeSettings {
+        val bounds=screenBounds()
+        return source.copy(horizontalBar=source.horizontalBar && bounds.height()>bounds.width())
+    }
+    private var settings = portraitSettings(cachedSettings)
     private var settingsLoaded=haveCachedSettings
     private var latestState: Any? = null
     private var firstDrawRoot: View? = null
@@ -409,7 +414,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             main.post {
                 if (closed || id != settingsSerial) return@post
                 // Geometry style is fixed for one transient HUD; the next key uses the new style.
-                val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar)else next
+                val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar)else portraitSettings(next)
                 val applied=if(mixer!=null) sessionStyle.copy(right=settings.right,height=settings.height) else sessionStyle
                 val moved = applied.right != settings.right || applied.height != settings.height
                 settings = applied;settingsLoaded=true
@@ -933,7 +938,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun planned(forceCapsule:Boolean=false): Rect {
         val bounds = safeBounds()
         if(settings.horizontalBar){
-            val sw=px(196f).coerceAtMost(bounds.width());val sh=px(80f).coerceAtMost(bounds.height())
+            val sw=px(204f).coerceAtMost(bounds.width());val sh=px(80f).coerceAtMost(bounds.height())
             val mw=px(280f).coerceAtMost(bounds.width());val mh=px(420f).coerceAtMost(bounds.height())
             val top=bounds.top+((bounds.height()-mh).coerceAtLeast(0)*settings.height).toInt()
             val small=forceCapsule || (!stableSurface && (mixer==null || restoringCapsule))
@@ -1077,6 +1082,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         minVolume=runCatching{audio.getStreamMinVolume(activeAudioStream)}.getOrDefault(if(VolumeRoute.isCall(activeAudioStream))1 else 0).coerceIn(0,maxVolume)
         val initialVolume = volume()
         lastObserved = audio.getStreamVolume(activeAudioStream)
+        settings=portraitSettings(cachedSettings)
         val v = CapsuleView(dialog.context, initialVolume, ::adjust, { if(closing && dialog.isShowing)dialog.dismiss() else close() }, ::confirmFrame)
         v.setStyle(settings)
         v.setAudioGlyph(routeIcon,VolumeRoute.isCall(activeAudioStream))
