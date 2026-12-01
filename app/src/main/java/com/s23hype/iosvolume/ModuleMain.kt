@@ -122,7 +122,7 @@ class ModuleMain : XposedModule() {
                     guarded {
                         val stream = chain.args.getOrNull(0) as? Int
                         val flags = chain.args.getOrNull(1) as? Int ?: 0
-                        if (stream != null && VolumeRoute.supported(stream) && flags and 4096 != 0) {
+                        if (stream != null && (VolumeRoute.supported(stream) || VolumeRoute.isRemote(stream)) && flags and 4096 != 0) {
                             val main = Handler(Looper.getMainLooper())
                             main.post { guarded { sessions.values.toList().forEach { it.keyPulse(stream) } } }
                         }
@@ -256,6 +256,23 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var maxVolume=audio.getStreamMaxVolume(activeAudioStream).coerceAtLeast(1)
     private var minVolume=0
     private var routeIcon=AudioGlyph.SPEAKER
+    private var remotePanel:Any?=null
+    private var remoteBridge:RemoteVolume?=null
+    private var remoteRequested=-1
+    private var remoteRequestedAt=0L
+    private fun remote():RemoteVolume?{
+        val panel=dialog.field("panelView") ?: return null
+        if(remotePanel!==panel){remotePanel=panel;remoteBridge=RemoteVolume(panel)}
+        return remoteBridge
+    }
+    private fun remoteRow(stream:Int):RemoteVolume.Row?{
+        val bridge=remote() ?: return null
+        val panel=dialog.field("panelView")
+        val state=panel.call("getPanelState") ?: panel.field("panelState") ?: dialog.call("getPanelState") ?: latestState
+        return bridge.row(state,stream)
+    }
+    private fun routeSupported(stream:Int):Boolean=VolumeRoute.supported(stream) || (!nativeExpanded && VolumeRoute.isRemote(stream) && remoteRow(stream)!=null && remote()?.available()==true)
+    private fun readLevel():Int?=if(VolumeRoute.isRemote(activeAudioStream))remoteRow(activeAudioStream)?.level else runCatching{audio.getStreamVolume(activeAudioStream)}.getOrNull()
     private var routePending=false
     private var routeAt=0L
     private fun refreshRoute(force:Boolean=false) {
@@ -276,13 +293,14 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         }
     }
     private fun selectStream(stream:Int):Boolean {
-        if(!VolumeRoute.supported(stream))return false
-        if(stream==activeAudioStream)return true
-        val max=runCatching { audio.getStreamMaxVolume(stream) }.getOrDefault(0)
+        if(!routeSupported(stream))return false
+        val row=if(VolumeRoute.isRemote(stream))remoteRow(stream) ?: return false else null
+        if(stream==activeAudioStream){if(row!=null){maxVolume=row.max;minVolume=row.min};return true}
+        val max=row?.max ?: runCatching { audio.getStreamMaxVolume(stream) }.getOrDefault(0)
         if(max<=0)return false
-        val minimum=runCatching {audio.getStreamMinVolume(stream)}.getOrDefault(if(VolumeRoute.isCall(stream))1 else 0)
+        val minimum=row?.min ?: runCatching {audio.getStreamMinVolume(stream)}.getOrDefault(if(VolumeRoute.isCall(stream))1 else 0)
         activeAudioStream=stream;maxVolume=max;minVolume=minimum.coerceIn(0,max)
-        lastObserved=-1;routeAt=0L
+        lastObserved=-1;routeAt=0L;remoteRequested=-1;remoteRequestedAt=0L
         routeIcon=VolumeRoute.defaultIcon(stream)
         capsule?.cancelGesture()
         capsule?.setAudioGlyph(routeIcon,VolumeRoute.isCall(stream))
@@ -955,7 +973,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun mediaOnly(): Boolean {
         val panel=dialog.field("panelView") ?: return false
         val isLocked=locked()
-        if(!VolumeRoute.supported(panelStream()) || (isLocked && (!settings.lockscreenBar || nativeExpanded)))return false
+        if(!routeSupported(panelStream()) || (isLocked && (!settings.lockscreenBar || nativeExpanded)))return false
         // The lock-screen active stream may be valid before panelState arrives.
         if(!nativeExpanded && !isLocked && panel.field("panelState")==null && latestState==null && (panel.field("activeStream") as? Int)!=panelStream())return false
         if(hasUnsupportedPanelState())return false
@@ -1032,10 +1050,15 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         try {
             val stream=panelStream()
             if(!selectStream(stream)){
-                if(committed && mixer==null && !VolumeRoute.supported(stream) && stream>=0){dialog.dismiss()}
+                if(committed && mixer==null && !routeSupported(stream) && stream>=0){dialog.dismiss()}
                 return
             }
-            val current = audio.getStreamVolume(activeAudioStream)
+            val current = readLevel() ?: return
+            if(VolumeRoute.isRemote(activeAudioStream) && remoteRequested>=0){
+                if(current==remoteRequested || SystemClock.uptimeMillis()-remoteRequestedAt>=450L){
+                    remoteRequested=-1;capsule?.syncActualVolume(current.toFloat()/maxVolume)
+                }else return
+            }
             if (current != lastObserved) {
                 val previous = lastObserved
                 lastObserved = current
@@ -1055,10 +1078,20 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             }
         } catch (e: Throwable) { Log.e("iOSVolume", "Volume update", e) }
     }
-    private fun volume() = audio.getStreamVolume(activeAudioStream).toFloat() / maxVolume
+    private fun volume() = (readLevel() ?: lastObserved.coerceIn(minVolume,maxVolume)).toFloat() / maxVolume
     private fun adjust(value: Float) {
-        if(panelStream()!=activeAudioStream || lockTransition())return
+        if(closed || closing || panelStream()!=activeAudioStream || lockTransition())return
         val level = (value.coerceIn(0f, 1f) * maxVolume + .5f).toInt().coerceIn(minVolume,maxVolume)
+        if(VolumeRoute.isRemote(activeAudioStream)){
+            val row=remoteRow(activeAudioStream) ?: return
+            val now=SystemClock.uptimeMillis()
+            if(remoteRequested==level && now-remoteRequestedAt<450L)return
+            if(row.level==level && remoteRequested<0)return
+            // Use the OEM store, never pass dynamic stream IDs to AudioManager.
+            remoteRequested=level;remoteRequestedAt=now
+            if(remote()?.set(activeAudioStream,row,level)!=true){remoteRequested=-1;capsule?.syncActualVolume(row.level.toFloat()/row.max)}
+            return
+        }
         if (lastObserved != level) {
             try {
                 // Leave ringer/DND policy enforcement to AudioManager; never request another stock UI.
@@ -1229,16 +1262,16 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun install(root: FrameLayout) {
         val w = window ?: error("No volume window")
         check(selectStream(panelStream()))
-        minVolume=runCatching{audio.getStreamMinVolume(activeAudioStream)}.getOrDefault(if(VolumeRoute.isCall(activeAudioStream))1 else 0).coerceIn(0,maxVolume)
+        if(!VolumeRoute.isRemote(activeAudioStream))minVolume=runCatching{audio.getStreamMinVolume(activeAudioStream)}.getOrDefault(if(VolumeRoute.isCall(activeAudioStream))1 else 0).coerceIn(0,maxVolume)
         val initialVolume = volume()
-        lastObserved = audio.getStreamVolume(activeAudioStream)
+        lastObserved = readLevel() ?: error("Volume state unavailable")
         // Use this session's validated preferences, not another window's cache.
         settings=landscapeSettings(settings)
         val v = CapsuleView(dialog.context, initialVolume, ::adjust, { if(closing && dialog.isShowing)dialog.dismiss() else close() }, ::confirmFrame)
         v.setStyle(settings)
         v.setAudioGlyph(routeIcon,VolumeRoute.isCall(activeAudioStream))
         refreshRoute(true)
-        if(!locked())v.onLongPress = { openMixer() }
+        if(!locked())v.onLongPress = { if(!VolumeRoute.isRemote(activeAudioStream))openMixer() }
         v.onExpandedByTouch = {
             pressCount = 1; burst.reset();subsequentKey=false
             firstNativeDown=SystemClock.uptimeMillis();nativeDown=false;nativeRelease=false
@@ -1247,7 +1280,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             main.removeCallbacks(postMixerDismiss);main.removeCallbacks(finishDismiss)
         }
         v.onAdjustmentFinished = {
-            pressCount=2;v.setVolume(volume());ownDismissAfterMixer=true;refreshPostMixerDismiss()
+            pressCount=2;if(remoteRequested<0)v.setVolume(volume());ownDismissAfterMixer=true;refreshPostMixerDismiss()
         }
         oldAttrs = WindowManager.LayoutParams().apply { copyFrom(w.attributes) }
         oldBackground = root.background

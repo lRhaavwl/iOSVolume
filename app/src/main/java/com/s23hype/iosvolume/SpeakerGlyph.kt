@@ -42,6 +42,10 @@ internal class SpeakerGlyph {
                 c.drawRoundRect(-10f,-8f,10f,6f,4f,4f,p)
                 c.drawLine(-5f,6f,-7f,11f,p);c.drawLine(-7f,11f,1f,6f,p)
             }
+            AudioGlyph.REMOTE -> {
+                c.drawRoundRect(-8f,-12f,8f,12f,2f,2f,p)
+                c.drawCircle(0f,-6f,2f,p);c.drawCircle(0f,4f,4f,p)
+            }
             AudioGlyph.SYSTEM -> {
                 for(i in 0..2){val yy=-7f+i*7f;c.drawLine(-10f,yy,10f,yy,p)
                     val xx=if(i==1)4f else -3f;p.style=Paint.Style.FILL;c.drawCircle(xx,yy,3f,p);p.style=Paint.Style.STROKE}

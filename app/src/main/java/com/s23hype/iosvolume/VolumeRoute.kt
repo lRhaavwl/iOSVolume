@@ -4,10 +4,11 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 
-internal enum class AudioGlyph { SPEAKER, HEADPHONES, PHONE, BLUETOOTH, BELL, ALARM, NOTIFICATION, SYSTEM }
+internal enum class AudioGlyph { SPEAKER, HEADPHONES, PHONE, BLUETOOTH, BELL, ALARM, NOTIFICATION, SYSTEM, REMOTE }
 
 internal object VolumeRoute {
     const val SCO = 6
+    fun isRemote(stream:Int)=stream>=100
     fun mixerPrimary(stream:Int)=stream==AudioManager.STREAM_MUSIC || isCall(stream)
     fun supported(stream:Int)=mixerPrimary(stream) || stream==AudioManager.STREAM_RING || stream==AudioManager.STREAM_ALARM || stream==AudioManager.STREAM_NOTIFICATION || stream==AudioManager.STREAM_SYSTEM
     fun defaultIcon(stream:Int)=when(stream){
@@ -16,7 +17,7 @@ internal object VolumeRoute {
         AudioManager.STREAM_NOTIFICATION->AudioGlyph.NOTIFICATION
         AudioManager.STREAM_SYSTEM->AudioGlyph.SYSTEM
         SCO->AudioGlyph.BLUETOOTH
-        else->if(isCall(stream))AudioGlyph.PHONE else AudioGlyph.SPEAKER
+        else->if(isRemote(stream))AudioGlyph.REMOTE else if(isCall(stream))AudioGlyph.PHONE else AudioGlyph.SPEAKER
     }
     fun isCall(stream:Int)=stream==AudioManager.STREAM_VOICE_CALL || stream==SCO
     private val media=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()

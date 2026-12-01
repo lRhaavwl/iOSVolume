@@ -34,7 +34,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var audioGlyph=AudioGlyph.SPEAKER
     fun setAudioGlyph(icon:AudioGlyph,call:Boolean){
         if(audioGlyph!=icon){audioGlyph=icon;invalidate()}
-        val label=when(icon){AudioGlyph.BELL->"Ringtone volume";AudioGlyph.ALARM->"Alarm volume";AudioGlyph.NOTIFICATION->"Notification volume";AudioGlyph.SYSTEM->"System volume";else->if(call)"Call volume" else "Media volume"}
+        val label=when(icon){AudioGlyph.BELL->"Ringtone volume";AudioGlyph.ALARM->"Alarm volume";AudioGlyph.NOTIFICATION->"Notification volume";AudioGlyph.SYSTEM->"System volume";AudioGlyph.REMOTE->"Remote playback volume";else->if(call)"Call volume" else "Media volume"}
         if(contentDescription!=label)contentDescription=label
     }
     private val loc = IntArray(2)
