@@ -107,8 +107,9 @@ object LiquidGlassShader {
             float blur = clamp(size.x * 0.018, 1.0, 4.0);
             // Two samples instead of up to five. Retain the refractive lens,
             // with a subtle softened sample and restrained chromatic tint.
-            half4 softened = image.eval(lens + float2(blur, -blur));
-            color = mix(center, softened, half(mix(0.25, 0.10, optical)));
+            half4 softened = center;
+            if (optical < 0.5) softened = image.eval(lens + float2(blur, -blur));
+            color = mix(center, softened, half(0.25 * (1.0 - optical)));
             if (optical > 0.5) {
                 // A small opposing RGB offset at the curved rim, not a rainbow overlay.
                 float2 split = normal * min(refraction * 0.035, 1.5) * bend;
@@ -122,8 +123,8 @@ object LiquidGlassShader {
             }
             // Diffused glass body, with sharper optical refraction only around the bevel.
             if (optical > 0.5) {
-                half4 body = softImage.eval(coord + offset * 0.45);
-                color = mix(color, body, half(bodySoftness * (1.0 - 0.72 * bend)));
+                half4 body = softImage.eval(lens);
+                color = mix(color, body, half(bodySoftness * (1.0 - bend)));
             }
             half luma = dot(color.rgb, half3(0.2126, 0.7152, 0.0722));
             color.rgb = clamp(mix(half3(luma), color.rgb, half(saturation)), 0.0, 1.0);

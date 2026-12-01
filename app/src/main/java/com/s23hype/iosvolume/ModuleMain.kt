@@ -267,7 +267,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var oldOutline: android.view.ViewOutlineProvider? = null
     private var oldClipToOutline = false
     private var lastCaptureStart = 0L
-    private var captureScale=.45f
+    private var captureScale=.68f
     private var captureCost=8f
     private var statSince=0L
     private var statFrames=0
@@ -277,8 +277,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val cost=(now-lastCaptureStart).coerceAtLeast(1L).toFloat()
         captureCost=captureCost*.85f+cost*.15f
         if(mixer!=null) {
-            if(captureCost>17f)captureScale=(captureScale-.025f).coerceAtLeast(.30f)
-            else if(captureCost<10f)captureScale=(captureScale+.01f).coerceAtMost(.45f)
+            if(captureCost>26f)captureScale=(captureScale-.025f).coerceAtLeast(.48f)
+            else if(captureCost<15f)captureScale=(captureScale+.015f).coerceAtMost(.85f)
         }
         if(statSince==0L)statSince=now
         statFrames++
@@ -455,6 +455,14 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         true
     }
     private var entranceStarted=false
+    private var layoutWaitStarted=0L
+    private fun visibleWindow(root:View,target:Rect):Boolean{
+        if(kotlin.math.abs(root.width-target.width())>px(8f) || kotlin.math.abs(root.height-target.height())>px(12f))return false
+        val xy=IntArray(2);root.getLocationOnScreen(xy)
+        val actual=Rect(xy[0],xy[1],xy[0]+root.width,xy[1]+root.height)
+        if(!actual.intersect(screenBounds()))return false
+        return actual.width()>=root.width*.90f && actual.height()>=root.height*.90f
+    }
     private val initialPosition=ViewTreeObserver.OnPreDrawListener {
         if(closed || committed) true else {
             val root=decor
@@ -462,9 +470,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 pinWindow()
                 val xy=IntArray(2);root.getLocationOnScreen(xy)
                 val target=planned()
-                val ready=kotlin.math.abs(xy[0]-target.left)<=px(8f) &&
-                    kotlin.math.abs(root.width-target.width())<=px(8f) &&
-                    kotlin.math.abs(root.height-target.height())<=px(12f) && kotlin.math.abs(xy[1]-target.top)<=px(8f)
+                if(layoutWaitStarted==0L)layoutWaitStarted=SystemClock.uptimeMillis()
+                val exact=kotlin.math.abs(xy[0]-target.left)<=px(8f) && kotlin.math.abs(xy[1]-target.top)<=px(8f)
+                val ready=visibleWindow(root,target) && (exact || SystemClock.uptimeMillis()-layoutWaitStarted>=120L)
                 if(!ready)root.postInvalidateOnAnimation()
                 else if(!entranceStarted){
                     entranceStarted=true
@@ -645,7 +653,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             mixer=view; mixerClosing=false; ignoreOpeningTouch=fromTouch
             val target=planned()
             if(source.isEmpty) source.set(old.restingShape(volume(),px(100f)))
-            source.offset((oldXY[0]-target.left).toFloat(),(oldXY[1]-target.top).toFloat())
+            val actual=IntArray(2);root.getLocationOnScreen(actual)
+            source.offset((oldXY[0]-(if(stableSurface)actual[0]else target.left)).toFloat(),(oldXY[1]-(if(stableSurface)actual[1]else target.top)).toFloat())
             view.setOrigin(source,old.displayedLevel())
             view.setAudioGlyph(routeIcon)
             lastGlassFrame?.let{view.setBackdrop(it,lastGlassCrop,lastGlassX,lastGlassY,lastBlurFrame)}
@@ -668,10 +677,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                         root.viewTreeObserver.removeOnPreDrawListener(this);return true
                     }
                     val xy=IntArray(2);root.getLocationOnScreen(xy)
-                    val ready=kotlin.math.abs(xy[0]-target.left)<=px(5f) &&
-                        kotlin.math.abs(xy[1]-target.top)<=px(5f) &&
-                        kotlin.math.abs(view.width-target.width())<=px(5f) &&
-                        kotlin.math.abs(view.height-target.height())<=px(5f)
+                    val exact=kotlin.math.abs(xy[0]-target.left)<=px(5f) && kotlin.math.abs(xy[1]-target.top)<=px(5f)
+                    val ready=visibleWindow(root,target) && view.width==root.width && view.height==root.height &&
+                        (exact || SystemClock.uptimeMillis()-startAt>=120L)
                     if(!ready && SystemClock.uptimeMillis()-startAt<450L) {
                         pinWindow();root.postInvalidateOnAnimation();return false
                     }
@@ -705,7 +713,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val target=planned(true);val current=planned()
         capsule?.let { old ->
             val rect=old.restingShape(volume(),target.width())
-            rect.offset((target.left-current.left).toFloat(),(target.top-current.top).toFloat())
+            if(stableSurface)rect.offset(old.left.toFloat(),old.top.toFloat())
+            else rect.offset((target.left-current.left).toFloat(),(target.top-current.top).toFloat())
             view.setOrigin(rect,volume())
         }
         view.closeAnimated { if(!closed && mixer===view) restoreCapsule(true) }
@@ -747,10 +756,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                         root.viewTreeObserver.removeOnPreDrawListener(this);restoreGate=null;return true
                     }
                     val rect=planned(true);val xy=IntArray(2);root.getLocationOnScreen(xy)
-                    val ready=kotlin.math.abs(root.width-rect.width())<=px(3f) &&
-                        kotlin.math.abs(root.height-rect.height())<=px(3f) &&
-                        kotlin.math.abs(xy[0]-rect.left)<=px(3f) &&
-                        kotlin.math.abs(xy[1]-rect.top)<=px(3f)
+                    val exact=kotlin.math.abs(xy[0]-rect.left)<=px(3f) && kotlin.math.abs(xy[1]-rect.top)<=px(3f)
+                    val ready=visibleWindow(root,rect) && (exact || SystemClock.uptimeMillis()-started>=120L)
                     if(!ready){
                         if(SystemClock.uptimeMillis()-started>=600L){
                             root.viewTreeObserver.removeOnPreDrawListener(this);restoreGate=null
@@ -943,7 +950,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val bounds = screenBounds()
             val loc = IntArray(2); root.getLocationOnScreen(loc)
             val expected=planned()
-            if(kotlin.math.abs(loc[0]-expected.left)>px(12f)) { pinWindow(); main.postDelayed(tick,48L); return }
+            if(!visibleWindow(root,expected)){pinWindow();main.postDelayed(tick,48L);return}
             val captureX=loc[0];val captureY=loc[1]
             // Only capture the small capsule region, not the entire dialog.
             val r = if(mixer!=null || stableSurface) {
@@ -951,15 +958,17 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 if(root.width<target.width()-px(8f) || root.height<target.height()-px(8f)) { main.postDelayed(tick,24L); return }
                 Rect(loc[0],loc[1],loc[0]+root.width,loc[1]+root.height)
             } else {
-                val slot=planned(true)
-                Rect(slot.left,slot.top+px(8f),slot.left+px(94f),slot.top+px(225f))
+                Rect(loc[0],loc[1]+px(8f),loc[0]+root.width,loc[1]+root.height)
             }
             val margin=px(if(mixer!=null || stableSurface) 56f else 16f)
             r.inset(-margin, -margin); if (!r.intersect(bounds)) { close(); return }
             val display = root.display?.displayId ?: 0
             pending = true; val id = ++serial
             val forMixer=mixer!=null
-            val scale=if(forMixer) captureScale else .40f
+            val optical=if(forMixer)settings.mixerTheme==2 || settings.sliderTheme==2 else settings.sliderTheme==2
+            val wanted=if(optical){if(forMixer)captureScale else .80f}else .40f
+            val pixelLimit=if(optical)850_000.0 else 350_000.0
+            val scale=wanted.coerceAtMost(kotlin.math.sqrt(pixelLimit/(r.width().toDouble()*r.height())).toFloat()).coerceIn(.20f,1f)
             main.postDelayed({ if (!closed && pending && id == serial) { pending = false; serial++; retry() } }, if(forMixer) 700L else 350L)
             worker.post {
                 val started = ScreenCaptureBridge.capture(display, r, scale, arrayOf(surface), true) { captured ->
@@ -980,8 +989,15 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             android.graphics.Bitmap.createBitmap(captured,l,t,w,h)
                         } else captured
                     }.getOrNull() else null
-                    val blurred=if(bitmap!=null)runCatching{mixerBlur.apply(bitmap,px(10f)*scale)}
-                        .onFailure{Log.w("iOSVolume","Mixer blur unavailable",it)}.getOrNull() else null
+                    val blurred=if(bitmap!=null)runCatching{
+                        if(!optical || scale<=.42f)mixerBlur.apply(bitmap,px(10f)*scale)
+                        else{
+                            val ratio=.40f/scale
+                            val small=android.graphics.Bitmap.createScaledBitmap(bitmap,(bitmap.width*ratio).toInt().coerceAtLeast(2),(bitmap.height*ratio).toInt().coerceAtLeast(2),true)
+                            val soft=mixerBlur.apply(small,px(10f)*scale*ratio)
+                            android.graphics.Bitmap.createScaledBitmap(soft,bitmap.width,bitmap.height,true)
+                        }
+                    }.onFailure{Log.w("iOSVolume","Mixer blur unavailable",it)}.getOrNull() else null
                     main.post {
                         if (closed || id != serial || !pending) return@post
                         pending = false
@@ -1103,7 +1119,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         // Samsung's native entrance translation can be large. Validate the
         // actual drawn view and window size, not its transient screen coordinates.
         val target=planned()
-        if (window?.attributes?.width != target.width() || window?.attributes?.height != target.height() || kotlin.math.abs(screen[0]-target.left)>px(8f) || kotlin.math.abs(screen[1]-target.top)>px(8f)) return
+        if(!visibleWindow(root,target))return
         try {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             window?.setBackgroundBlurRadius(0)
