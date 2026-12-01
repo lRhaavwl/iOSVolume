@@ -51,6 +51,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var rightSide = false
     private var cyan = false
     private var compactMode = false
+    private var verticalBar = false
     private var presses = 1
     private var handedOff = false
     var onExpandedByTouch: (() -> Unit)? = null
@@ -59,14 +60,14 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun touchInProgress():Boolean=dragging || longFired
     fun displayedLevel():Float=level.coerceIn(0f,1f)
     fun pulseAtLimit(){
-        if(!compactMode || dragging || showTarget==0f)return
+        if((!compactMode && !verticalBar) || dragging || showTarget==0f)return
         if(target>=.995f || target<=.005f){
             stretchTarget=if(target>=.995f)1f else -1f
             stretchUntil=SystemClock.uptimeMillis()+180L;start()
         }
     }
     fun shrinkToEdge() {
-        if(showTarget==0f || compactMode)return
+        if(verticalBar || showTarget==0f || compactMode)return
         compactMode=true;presses=2;expandTarget=0f
         stretchTarget=0f;stretchUntil=0L;holdTarget=0f
         start()
@@ -132,28 +133,32 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         invalidate()
     }
     fun setStyle(settings: VolumeSettings) {
+        if(verticalBar!=settings.verticalBar){
+            verticalBar=settings.verticalBar;cancelGesture();compactMode=false;expandTarget=1f;expanded=1f;shapeVelocity=0f;start()
+        }
         rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; materialTheme=settings.sliderTheme;heavyGlass=settings.glassStrength==1;backdropDirty=true;invalidate()
     }
     fun clearBackdrop() { frame = null; backgroundShader = null; rawShader=null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
     fun open(startCompact: Boolean = false) {
-        shown = .04f; expanded = if (startCompact) 0f else 1f; showTarget = 1f
+        val useCompact=startCompact && !verticalBar
+        shown = .04f; expanded = if (useCompact) 0f else 1f; showTarget = 1f
         holdSqueeze=0f;holdTarget=0f;holdVelocity=0f
         shapeVelocity=0f; showVelocity=0f; removeCallbacks(compact)
         liquid.reset(level);waveMoving=false
         
-        compactMode = startCompact; presses = if (startCompact) 2 else 1
-        expandTarget = if (startCompact) 0f else 1f
+        compactMode = useCompact; presses = if (useCompact) 2 else 1
+        expandTarget = if (useCompact) 0f else 1f
         stretch = 0f; stretchVelocity = 0f; stretchTarget = 0f; stretchUntil = 0L
         pulseEdge()
         start()
     }
     fun currentShape():RectF = RectF(shape)
     fun restingShape(value:Float, windowWidth:Int):RectF {
-        val w=dp(58f)
+        val w=dp(if(verticalBar)40f else 58f)
         val cx=if(rightSide) windowWidth-dp(43f) else dp(43f)
         val bottom=dp(198f)
-        return RectF(cx-w*.5f,bottom-dp(166f+7f*value.coerceIn(0f,1f)),cx+w*.5f,bottom)
+        return RectF(cx-w*.5f,bottom-dp(if(verticalBar)184f else 166f+7f*value.coerceIn(0f,1f)),cx+w*.5f,bottom)
     }
     fun resumeFromMixer(value:Float) {
         cancelGesture()
@@ -196,8 +201,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun setPressCount(count: Int, direction: Int = 0) {
         if (dragging || showTarget == 0f) return
         presses = count.coerceAtLeast(1)
-        val enteringCompact=count>=2 && !compactMode
-        if (count >= 2) compactMode = true
+        val enteringCompact=count>=2 && !compactMode && !verticalBar
+        if (count >= 2 && !verticalBar) compactMode = true
         expandTarget = if (compactMode) 0f else 1f
         if(enteringCompact) {
             // Morph from the current spring position rather than reinitializing the view.
@@ -212,7 +217,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         start()
     }
     fun isAdjusting(): Boolean = dragging || abs(target-level) > .003f || abs(velocity) > .03f || abs(stretch-stretchTarget) > .025f
-    private val compact = Runnable { if (!dragging && showTarget > 0f) { compactMode=true; expandTarget = 0f; start() } }
+    private val compact = Runnable { if (!verticalBar && !dragging && showTarget > 0f) { compactMode=true; expandTarget = 0f; start() } }
     private fun scheduleCompact(delay: Long) { compactAt = SystemClock.uptimeMillis()+delay; removeCallbacks(compact); postDelayed(compact, delay) }
     private fun start() { if (!ticking) { ticking = true; last = 0L; postOnAnimation(step) } }
     private val step = object : Runnable {
@@ -261,15 +266,15 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         // Reference: the lower cap is nearly stationary; the upper cap rises
         // as volume changes and the body expands horizontally from its center.
         val progress = level.coerceIn(0f,1f)
-        val expansion = t.coerceIn(0f,1f)
+        val expansion = if(verticalBar)1f else t.coerceIn(0f,1f)
         // Reference motion: the narrow edge rail lengthens as the level rises.
         // At full size retain the existing capsule dimensions and icon alignment.
         val thinWidth=8.0f-2.6f*abs(elastic).coerceIn(0f,1f)
-        val w=dp(lerp(thinWidth,58f,expansion)-1.4f*abs(elastic)*expansion)
-        val baseH=dp(lerp(124f+20f*progress,166f+7f*progress,expansion))
+        val w=dp(if(verticalBar)40f else lerp(thinWidth,58f,expansion)-1.4f*abs(elastic)*expansion)
+        val baseH=dp(if(verticalBar)184f else lerp(124f+20f*progress,166f+7f*progress,expansion))
         val strength=lerp(1.65f,1f,expansion)
-        val up=max(elastic,0f)*dp(17f)*strength
-        val down=max(-elastic,0f)*dp(17f)*strength
+        val up=if(verticalBar)0f else max(elastic,0f)*dp(17f)*strength
+        val down=if(verticalBar)0f else max(-elastic,0f)*dp(17f)*strength
         val anchor=dp(198f)
         val bottom=anchor+down
         val top=anchor-baseH-up
@@ -337,7 +342,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                 else Color.argb((a*205).toInt(),lerp(238f,87f,inFill).toInt(),lerp(237f,86f,inFill).toInt(),lerp(229f,84f,inFill).toInt())
             val iconSave=c.save()
             c.clipPath(clip)
-            speaker.draw(c,centerX,centerY,dp(.84f)*expansion,level,p.color,audioGlyph)
+            speaker.draw(c,centerX,centerY,dp(if(verticalBar).68f else .84f)*expansion,level,p.color,audioGlyph)
             c.restoreToCount(iconSave)
         }
     }
@@ -374,7 +379,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                 if(dragging) {
                     if(abs(e.y-downY)>dp(6f) || abs(e.x-downX)>dp(6f)) { hasDragged=true; removeCallbacks(longPress) }
                     if(hasDragged) {
-                        val raw=downLevel+(downY-e.y)/dp(170f)
+                        val raw=downLevel+(downY-e.y)/dp(if(verticalBar)184f else 170f)
                         val next=raw.coerceIn(0f,1f); val delta=next-target
                         stretchTarget=when {
                             raw>1f -> (1f-exp(-(raw-1f)*4f))
