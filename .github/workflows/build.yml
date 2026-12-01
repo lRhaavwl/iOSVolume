@@ -19,8 +19,12 @@ jobs:
           (yes || true) | sdkmanager --licenses >/dev/null
           sdkmanager 'platforms;android-36'
       - run: gradle --no-daemon :app:assembleDebug
+      - name: Name public beta APK
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk 'dist/iOS Volume Bar.apk'
       - uses: actions/upload-artifact@v4
         with:
-          name: iOSVolume-alpha
-          path: app/build/outputs/apk/debug/*.apk
+          name: iOS Volume Bar
+          path: dist/iOS Volume Bar.apk
           if-no-files-found: error
