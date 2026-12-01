@@ -1,4 +1,4 @@
-# iOSVolume — 0.9.10 Public Beta
+# iOSVolume — 0.9.11 Public Beta
 
 Experimental Samsung SystemUI LSPosed module by [s23_hype](https://t.me/s23_hype).
 
@@ -27,3 +27,5 @@ Lock-screen layout follows the native Samsung window position and policy, with a
 Expanded capsule stream support: ringtone, alarm, notification and system volumes, alongside media and calls. System ringer and DND policy remain authoritative.
 
 Stability pass: audio readback, capture failure handling, stale callback checks, app-volume gesture validation and configuration fallback. CI checks the settings provider schema and version consistency before compilation.
+
+Optional native expanded-window hook: Samsung's separate VolumePanelExpandWindow is handed to the custom mixer on supported firmware. Unsupported expanded variants and locked/dual-audio panels retain stock behavior. No global interception of dialogs or hardware keys.

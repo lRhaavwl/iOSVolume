@@ -35,11 +35,11 @@ class ModuleMain : XposedModule() {
     private val sessions = WeakHashMap<Dialog, VolumeSession>()
     private val burst = VolumeBurst()
     private val main = Handler(Looper.getMainLooper())
-    private fun ensureSession(dialog: Dialog): VolumeSession? {
+    private fun ensureSession(dialog: Dialog, expanded:Boolean=false): VolumeSession? {
         val existing = sessions[dialog]
         if (existing != null) return existing
         // The native dialog owns its entire show cycle, including fallback.
-        return VolumeSession(dialog, burst).also { sessions[dialog] = it; it.begin() }
+        return VolumeSession(dialog, if(expanded)VolumeBurst() else burst, expanded).also { sessions[dialog] = it; it.begin() }
     }
     override fun onModuleLoaded(param: ModuleLoadedParam) { process = param.processName }
     override fun onPackageReady(param: PackageReadyParam) {
@@ -137,6 +137,43 @@ class ModuleMain : XposedModule() {
                     chain.proceed()
                 }
             }.onFailure { Log.w("iOSVolume","Window attribute hook unavailable",it) }
+            // Samsung opens its full mixer in a different Dialog class. Keep
+            // this optional so firmware with a different expanded implementation
+            // continues to use the verified standard hooks.
+            runCatching {
+                val expanded=Class.forName("com.android.systemui.volume.view.expand.VolumePanelExpandWindow",false,param.classLoader)
+                val expandedView=Class.forName("com.android.systemui.volume.view.expand.VolumePanelExpandView",false,param.classLoader)
+                require(Dialog::class.java.isAssignableFrom(expanded))
+                expanded.getDeclaredField("panelView");expandedView.getDeclaredField("activeStream")
+                val expandStart=expanded.getDeclaredMethod("onStart")
+                val expandStop=expanded.getDeclaredMethod("onStop")
+                val expandChange=expanded.getDeclaredMethod("onChanged",Any::class.java)
+                val expandTouch=expanded.getDeclaredMethod("dispatchTouchEvent",android.view.MotionEvent::class.java)
+                hook(expandStart).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
+                    val result=chain.proceed()
+                    guarded{ensureSession(chain.thisObject as Dialog,true)}
+                    result
+                }
+                hook(expandStop).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
+                    val result=chain.proceed()
+                    guarded{sessions.remove(chain.thisObject as Dialog)?.close()}
+                    result
+                }
+                hook(expandChange).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
+                    val result=chain.proceed()
+                    guarded{
+                        val dialog=chain.thisObject as Dialog
+                        if(dialog.isShowing)(sessions[dialog] ?: ensureSession(dialog,true))?.sync(chain.args.firstOrNull())
+                    }
+                    result
+                }
+                hook(expandTouch).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
+                    val event=chain.args.firstOrNull() as? android.view.MotionEvent
+                    val session=sessions[chain.thisObject as Dialog]
+                    if(event!=null && session?.touch(event)==true)true else chain.proceed()
+                }
+                Log.i("iOSVolume","Samsung expanded volume hooks installed")
+            }.onFailure{Log.w("iOSVolume","Expanded volume dialog unavailable on this firmware",it)}
             Log.i("iOSVolume", "Samsung volume hooks installed")
         } catch (e: Throwable) { Log.e("iOSVolume", "Unsupported SystemUI; retaining stock panel", e) }
     }
@@ -198,7 +235,7 @@ private class VolumeBurst {
     fun count() = if (compact) 2 else 1
     fun reset() { held=false; downAt=0L; releasedAt=0L; last=0L; compact=false; lastState=null;repeatStarted=0L;repeatLast=0L;repeatCount=0 }
 }
-private class VolumeSession(private val dialog: Dialog, private val burst: VolumeBurst) {
+private class VolumeSession(private val dialog: Dialog, private val burst: VolumeBurst, private val nativeExpanded:Boolean=false) {
     companion object {
         private val worker by lazy { Handler(HandlerThread("iOSVolumeCapture").apply { start() }.looper) }
         private val mixerBlur by lazy { MixerBackdropBlur() }
@@ -267,7 +304,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var installedKeyguard=false
     // Samsung may publish isLockscreen a frame later than keyguard.
     private fun lockTransition():Boolean=installed && (installedKeyguard!=keyguardShowing() || (!installedLocked && locked()))
-    private fun prepareBudget():Long=if(locked() && settings.lockscreenBar)600L else 220L
+    private fun prepareBudget():Long=if(nativeExpanded || (locked() && settings.lockscreenBar))600L else 220L
     private var oldAttrs: WindowManager.LayoutParams? = null
     private var oldBackground: android.graphics.drawable.Drawable? = null
     private data class NativeState(val alpha: Float, val visibility: Int)
@@ -408,7 +445,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val supported=mediaOnly()
             val stream=panelStream()
             val waiting=SystemClock.uptimeMillis()-startedAt<prepareBudget()
-            val waitingForLockState=locked() && settings.lockscreenBar && !hasUnsupportedPanelState()
+            val waitingForLockState=((locked() && settings.lockscreenBar) || (nativeExpanded && !locked())) && !hasUnsupportedPanelState()
             if(waiting && (supported || stream<0 || waitingForLockState)) {
                 main.removeCallbacks(prepare);main.post(prepare)
                 firstDrawRoot?.postInvalidateOnAnimation()
@@ -679,7 +716,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         return bounds.width()>=px(245f) && bounds.height()>=px(250f)
     }
     private fun mixerAllowed() = VolumeRoute.supported(activeAudioStream) && !locked() && supportedWindow()
-    fun ownsDismissAnimation():Boolean=installed && !closed
+    fun ownsDismissAnimation():Boolean=installed && !closed && !nativeExpansionRequested()
+    private fun nativeExpansionRequested():Boolean=!nativeExpanded && (dialog.field("panelView")?.field("panelState") ?: latestState).call("isExpanded")==true
     fun keepMixerOpen(): Boolean = !closed && !closing &&
         (if(mixer!=null) mixerAllowed() && SystemClock.uptimeMillis()<mixerDeadline else ownDismissAfterMixer && mediaOnly())
     private fun touchMixerTimeout() {
@@ -702,7 +740,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val source=old.currentShape()
             val oldXY=IntArray(2);old.getLocationOnScreen(oldXY)
             mixer=view; mixerClosing=false; ignoreOpeningTouch=fromTouch
-            view.onRenderFailure={if(!closed && mixer===view)restoreCapsule(true)}
+            view.onRenderFailure={if(!closed && mixer===view){if(nativeExpanded)dialog.dismiss() else restoreCapsule(true)}}
             val target=planned()
             if(source.isEmpty) source.set(old.restingShape(volume(),planned(true).width()))
             val actual=IntArray(2);root.getLocationOnScreen(actual)
@@ -740,7 +778,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                         pinWindow();root.postInvalidateOnAnimation();return false
                     }
                     root.viewTreeObserver.removeOnPreDrawListener(this)
-                    if(!ready) { main.post { if(mixer===view && !closed)restoreCapsule(true) };return false }
+                    if(!ready) { main.post { if(mixer===view && !closed){if(nativeExpanded)dialog.dismiss() else restoreCapsule(true)} };return false }
                     // Anchor the first visible frame to actual screen coordinates.
                     val corrected=android.graphics.RectF(source)
                     corrected.offset((target.left-xy[0]).toFloat(),(target.top-xy[1]).toFloat())
@@ -756,7 +794,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             Log.i("iOSVolume","Glass mixer opened")
         } catch(e:Throwable) {
             Log.e("iOSVolume","Mixer initialization failed",e)
-            if(mixer!=null) restoreCapsule(false)
+            if(nativeExpanded)dialog.dismiss() else if(mixer!=null) restoreCapsule(false)
         }
     }
     private fun closeMixer() {
@@ -773,7 +811,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             else rect.offset((target.left-current.left).toFloat(),(target.top-current.top).toFloat())
             view.setOrigin(rect,volume())
         }
-        view.closeAnimated { if(!closed && mixer===view) restoreCapsule(true) }
+        view.closeAnimated { if(!closed && mixer===view){if(nativeExpanded)dialog.dismiss() else restoreCapsule(true)} }
     }
     private fun restoreCapsule(scheduleDismiss:Boolean, compact:Boolean = false) {
         val view=mixer ?: return
@@ -868,22 +906,22 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun panelStream():Int {
         val panel=dialog.field("panelView") ?: return -1
-        val nativeState=panel.field("panelState")
+        val nativeState=panel.field("panelState") ?: if(nativeExpanded)dialog.call("getPanelState") else null
         return (nativeState.call("getActiveStream") as? Int)?.takeIf{it>=0}
             ?: (panel.field("activeStream") as? Int)?.takeIf{it>=0}
             ?: (latestState.call("getActiveStream") as? Int)?.takeIf{it>=0} ?: -1
     }
     private fun hasUnsupportedPanelState():Boolean{
         val panel=dialog.field("panelView") ?: return false
-        val state=panel.field("panelState") ?: latestState
-        return state.call("isExpanded")==true || state.call("isDualAudio")==true || panel.field("isDualViewEnabled")==true
+        val state=panel.field("panelState") ?: (if(nativeExpanded)dialog.call("getPanelState") else null) ?: latestState
+        return (!nativeExpanded && state.call("isExpanded")==true) || state.call("isDualAudio")==true || panel.field("isDualViewEnabled")==true
     }
     private fun mediaOnly(): Boolean {
         val panel=dialog.field("panelView") ?: return false
         val isLocked=locked()
-        if(!VolumeRoute.supported(panelStream()) || (isLocked && !settings.lockscreenBar))return false
+        if(!VolumeRoute.supported(panelStream()) || (isLocked && (!settings.lockscreenBar || nativeExpanded)))return false
         // The lock-screen active stream may be valid before panelState arrives.
-        if(!isLocked && panel.field("panelState")==null && latestState==null && (panel.field("activeStream") as? Int)!=panelStream())return false
+        if(!nativeExpanded && !isLocked && panel.field("panelState")==null && latestState==null && (panel.field("activeStream") as? Int)!=panelStream())return false
         if(hasUnsupportedPanelState())return false
         return supportedWindow()
     }
@@ -923,7 +961,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         try {
             val root = window?.decorView as? FrameLayout
             if (dialog.isShowing && mediaOnly() && root != null && root.isAttachedToWindow) {
-                Log.i("iOSVolume", "First press: installing capsule after ${SystemClock.uptimeMillis()-startedAt}ms")
+                Log.i("iOSVolume", "${if(nativeExpanded)"Expanded dialog" else "First press"}: installing capsule after ${SystemClock.uptimeMillis()-startedAt}ms")
                 stopWatchingFirstDraw()
                 install(root)
                 return
@@ -1259,6 +1297,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             // Never sample the native panel during the initial handoff.
             if(!locked() && !installedLocked)main.postDelayed(tick, 8L)
             ownDismissAfterMixer=true;refreshPostMixerDismiss()
+            if(nativeExpanded){
+                // Post after the first validated frame; the expanded renderer
+                // uses the same tested layout/morph/capture path as long press.
+                root.postOnAnimation{if(!closed && committed && !closing){openMixer(false);if(mixer==null)dialog.dismiss()}}
+            }
             Log.i("iOSVolume", if(installedLocked) "Visible lock-screen capsule; no capture" else "Visible capsule confirmed; starting glass capture")
             // Single press opens the normal capsule; double tap enters edge mode.
             // Mixer opens only on an explicit hold on the capsule.
@@ -1325,6 +1368,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if (!committed || closed) return false
         if(lockTransition()){dialog.dismiss();return true}
         if(mixer==null && !mediaOnly())return false
+        if(nativeExpanded && mixer==null)return true
         return try {
             val mv=mixer
             if(mv!=null) {
