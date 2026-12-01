@@ -309,18 +309,18 @@ internal class GlassMixerView(
         // Refresh both when a new capture arrives, even when no volume changes.
         postInvalidateOnAnimation()
     }
-    fun open() { returning=false;animateTo(1f,620L,true,null) }
+    fun open() { returning=false;animateTo(1f,if(horizontalBar)430L else 620L,true,null) }
     fun closeAnimated(done:()->Unit) {
         active=-1;modePress=-1;tabPressed=false
         pageAnimator?.cancel();returnPageBlend=pageBlend;returning=true;returnStart=progress.coerceAtLeast(.001f)
         appPage.show(false)
-        animateTo(0f,360L,false,done)
+        animateTo(0f,if(horizontalBar)260L else 360L,false,done)
     }
     private fun animateTo(to:Float,ms:Long,opening:Boolean,done:(()->Unit)?) {
         animator?.removeAllListeners(); animator?.cancel()
         animator=ValueAnimator.ofFloat(progress,to).apply {
             duration=ms
-            interpolator=if(opening) android.view.animation.PathInterpolator(.22f,.65f,.24f,1f) else android.view.animation.PathInterpolator(.24f,.62f,.30f,1f)
+            interpolator=if(opening) android.view.animation.PathInterpolator(.22f,.65f,.24f,1f) else if(horizontalBar)android.view.animation.PathInterpolator(.20f,.76f,.24f,1f) else android.view.animation.PathInterpolator(.24f,.62f,.30f,1f)
             addUpdateListener { progress=it.animatedValue as Float; postInvalidateOnAnimation() }
             if(done!=null) addListener(object:android.animation.AnimatorListenerAdapter(){
                 override fun onAnimationEnd(animation:android.animation.Animator) { if(!disposed) done() }
@@ -388,14 +388,14 @@ internal class GlassMixerView(
         }
     }
     private fun calculateHorizontalLayout(){
-        val pad=dp(7f);val inner=dp(12f);val gap=dp(6f)
+        val pad=dp(7f);val inner=dp(9f);val gap=dp(4f)
         val order=(if(extraMediaVisible())listOf(0,5,1,2,3)else listOf(0,1,2,3))+(if(showSystemVolume)listOf(4)else emptyList())
-        val tabH=if(appEnabled)dp(34f)else 0f
-        val modeH=if(showSoundModes)dp(48f)+gap else 0f
+        val tabH=if(appEnabled)dp(32f)else 0f
+        val modeH=if(showSoundModes)dp(44f)+gap else 0f
         val maxH=(height-2*pad-2*inner-tabH-modeH-gap*(order.size-1)).coerceAtLeast(dp(1f))
-        val rowH=(maxH/order.size).coerceAtMost(dp(54f))
+        val rowH=(maxH/order.size).coerceAtMost(dp(42f))
         val sysH=2*inner+tabH+modeH+rowH*order.size+gap*(order.size-1)
-        val appH=if(appEnabled)dp(338f).coerceAtMost(height-2*pad)else sysH
+        val appH=if(appEnabled)dp(300f).coerceAtMost(height-2*pad)else sysH
         val panelH=mix(sysH,appH,pageBlend.coerceIn(0f,1f)).coerceAtMost(height-2*pad)
         box.set(pad,pad,width-pad,pad+panelH)
         val left=box.left+inner;val right=box.right-inner
@@ -615,7 +615,7 @@ internal class GlassMixerView(
         liquid[i].horizontalParticles(c,r,f,motionStyle,alpha/255f)
         // One upright icon, anchored to the left cap; no stream labels.
         val x=r.left+r.height()*.55f;val y=r.centerY()
-        val scale=(r.height()/dp(54f)).coerceIn(.42f,1.05f)
+        val scale=(r.height()/dp(46f)).coerceIn(.40f,.95f)
         val light=if((i==0 || i==5)&&cyan)Color.argb(alpha,0,185,215)else Color.argb(alpha,242,242,245)
         val dark=if((i==0 || i==5)&&cyan)light else Color.argb(alpha,72,72,77)
         val e=c.save();c.clipOutPath(fill);drawIcon(c,if(i==5)8 else i,x,y,light,scale);c.restoreToCount(e)

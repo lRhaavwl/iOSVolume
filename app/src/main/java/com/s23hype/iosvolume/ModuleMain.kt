@@ -377,11 +377,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(installed)updateVolume()
     }
     // Resolve the preference once per HUD from physical display geometry, not app orientation.
-    private fun portraitSettings(source:VolumeSettings):VolumeSettings {
+    private fun landscapeSettings(source:VolumeSettings):VolumeSettings {
         val bounds=screenBounds()
-        return source.copy(horizontalBar=source.horizontalBar && bounds.height()>bounds.width())
+        return source.copy(horizontalBar=source.horizontalBar && bounds.width()>bounds.height())
     }
-    private var settings = portraitSettings(cachedSettings)
+    private var settings = landscapeSettings(cachedSettings)
     private var settingsLoaded=haveCachedSettings
     private var latestState: Any? = null
     private var firstDrawRoot: View? = null
@@ -414,7 +414,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             main.post {
                 if (closed || id != settingsSerial) return@post
                 // Geometry style is fixed for one transient HUD; the next key uses the new style.
-                val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar)else portraitSettings(next)
+                val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar)else landscapeSettings(next)
                 val applied=if(mixer!=null) sessionStyle.copy(right=settings.right,height=settings.height) else sessionStyle
                 val moved = applied.right != settings.right || applied.height != settings.height
                 settings = applied;settingsLoaded=true
@@ -938,11 +938,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun planned(forceCapsule:Boolean=false): Rect {
         val bounds = safeBounds()
         if(settings.horizontalBar){
-            val sw=px(204f).coerceAtMost(bounds.width());val sh=px(80f).coerceAtMost(bounds.height())
-            val mw=px(280f).coerceAtMost(bounds.width());val mh=px(420f).coerceAtMost(bounds.height())
-            val top=bounds.top+((bounds.height()-mh).coerceAtLeast(0)*settings.height).toInt()
+            val sw=px(180f).coerceAtMost(bounds.width());val sh=px(68f).coerceAtMost(bounds.height())
+            val mw=px(248f).coerceAtMost(bounds.width());val mh=px(350f).coerceAtMost(bounds.height())
+            val slotTop=bounds.top+((bounds.height()-sh).coerceAtLeast(0)*settings.height).toInt()
             val small=forceCapsule || (!stableSurface && (mixer==null || restoringCapsule))
             val w=if(small)sw else mw;val h=if(small)sh else mh
+            // Keep the capsule at the selected height even when the larger window is clamped.
+            val top=if(small)slotTop else (slotTop-px(8f)).coerceIn(bounds.top,(bounds.bottom-mh).coerceAtLeast(bounds.top))
             val left=if(settings.right)bounds.right-w else bounds.left
             return Rect(left,top,left+w,top+h)
         }
@@ -1082,7 +1084,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         minVolume=runCatching{audio.getStreamMinVolume(activeAudioStream)}.getOrDefault(if(VolumeRoute.isCall(activeAudioStream))1 else 0).coerceIn(0,maxVolume)
         val initialVolume = volume()
         lastObserved = audio.getStreamVolume(activeAudioStream)
-        settings=portraitSettings(cachedSettings)
+        settings=landscapeSettings(cachedSettings)
         val v = CapsuleView(dialog.context, initialVolume, ::adjust, { if(closing && dialog.isShowing)dialog.dismiss() else close() }, ::confirmFrame)
         v.setStyle(settings)
         v.setAudioGlyph(routeIcon,VolumeRoute.isCall(activeAudioStream))
@@ -1149,8 +1151,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val v = capsule ?: return
         val visible = Rect()
         if (!dialog.isShowing || !mediaOnly() || !v.isShown || !v.getGlobalVisibleRect(visible)
-            || (if(settings.horizontalBar)visible.width()<px(180f) || visible.height()<px(72f) else visible.width()<px(65f) || visible.height()<px(190f))
-            || root.alpha < .12f || (if(settings.horizontalBar)root.width<px(180f) || root.height<px(72f) else root.width<px(76f) || root.height<px(205f))) return
+            || (if(settings.horizontalBar)visible.width()<px(156f) || visible.height()<px(60f) else visible.width()<px(65f) || visible.height()<px(190f))
+            || root.alpha < .12f || (if(settings.horizontalBar)root.width<px(156f) || root.height<px(60f) else root.width<px(76f) || root.height<px(205f))) return
         // If Samsung moved or resized the dialog again, abort instead of hiding its UI.
         val screen = IntArray(2); root.getLocationOnScreen(screen)
         // Samsung's native entrance translation can be large. Validate the
@@ -1280,7 +1282,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         main.removeCallbacks(postMixerDismiss);main.removeCallbacks(tick)
         capsule?.collapse()
         // The native dismiss animator must not change the root during our exit.
-        main.removeCallbacks(finishDismiss);main.postDelayed(finishDismiss,650L)
+        main.removeCallbacks(finishDismiss);main.postDelayed(finishDismiss,if(settings.horizontalBar)400L else 650L)
     }
     fun close() {
         if (closed) return
