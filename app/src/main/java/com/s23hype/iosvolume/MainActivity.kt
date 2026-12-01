@@ -227,7 +227,7 @@ class MainActivity : Activity() {
         behavior.addView(text("Landscape volume style",13f,0xffc7d1df.toInt()))
         barStyle=GlassChoice(this,listOf("Default capsule","Stacked glass")){update(settings.copy(horizontalBar=it==1))}
         behavior.addView(barStyle,LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
-        behavior.addView(text("Stacked glass is landscape only. Portrait always uses the default capsule. Swipe right to raise volume.",12f,0xffaab7ca.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
+        behavior.addView(text("Stacked glass is landscape only. Both styles support the thin edge rail. Swipe right to raise volume in stacked glass.",12f,0xffaab7ca.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
         startup=GlassChoice(this,listOf("Thin first","Full first")){update(settings.copy(thinFirst=it==0))}
         behavior.addView(startup,LinearLayout.LayoutParams(-1,dp(45)))
         cyan=Switch(this).apply{
@@ -435,7 +435,7 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
         settings=next
         val targetSide=if(next.horizontalBar)next.landscapePositionX else if(next.right)1f else 0f
         val targetY=if(next.horizontalBar)next.landscapeY else next.height
-        val targetExpansion=if(next.thinFirst && !next.horizontalBar)0f else 1f
+        val targetExpansion=if(next.thinFirst)0f else 1f
         if(!animate){
             positionAnimator?.cancel();stopDemo();side=targetSide;vertical=targetY;expansion=targetExpansion;invalidate();return
         }
@@ -449,7 +449,7 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
         }
         invalidate()
     }
-    fun stopDemo(){demoAnimator?.cancel();demoAnimator=null;stretch=0f;demoReveal=1f;level=.55f;expansion=if(settings.thinFirst && !settings.horizontalBar)0f else 1f;liquid.reset(level);invalidate()}
+    fun stopDemo(){demoAnimator?.cancel();demoAnimator=null;stretch=0f;demoReveal=1f;level=.55f;expansion=if(settings.thinFirst)0f else 1f;liquid.reset(level);invalidate()}
     fun playDemo(){
         positionAnimator?.cancel();stopDemo();previousTime=0L
         demoAnimator=ValueAnimator.ofFloat(0f,1f).apply{
@@ -458,7 +458,7 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
                 val t=it.animatedValue as Float
                 fun smooth(x:Float):Float{val z=x.coerceIn(0f,1f);return z*z*(3f-2f*z)}
                 demoReveal=if(settings.horizontalBar)when{t<.10f->smooth(t/.10f);t<.83f->1f;t<.96f->1f-smooth((t-.83f)/.13f);else->smooth((t-.96f)/.04f)}else 1f
-                expansion=if(settings.horizontalBar)1f else when{t<.14f->smooth(t/.14f);t<.48f->1f;t<.64f->1f-smooth((t-.48f)/.16f);t<.86f->0f;else->smooth((t-.86f)/.14f)*(if(settings.thinFirst)0f else 1f)}
+                expansion=when{t<.14f->smooth(t/.14f);t<.48f->1f;t<.64f->1f-smooth((t-.48f)/.16f);t<.86f->0f;else->smooth((t-.86f)/.14f)*(if(settings.thinFirst)0f else 1f)}
                 level=when{t<.18f->.55f;t<.38f->.55f+.40f*smooth((t-.18f)/.20f);t<.56f->.95f;t<.78f->.95f-.64f*smooth((t-.56f)/.22f);else->.31f+.24f*smooth((t-.78f)/.22f)}
                 stretch=.7f*sin(t*4f*PI.toFloat())*sin(t*PI.toFloat())
                 val now=System.nanoTime();val dt=if(previousTime==0L)1f/60f else ((now-previousTime)/1e9f).coerceIn(.004f,.06f)
@@ -477,23 +477,23 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
         if(wallpaper==null)wallpaper=LinearGradient(phone.left,phone.top,phone.right,phone.bottom,intArrayOf(0xff25395b.toInt(),0xff746580.toInt(),0xff284f5c.toInt()),null,Shader.TileMode.CLAMP)
         p.shader=wallpaper;p.alpha=255;c.drawRoundRect(phone,radius,radius,p);p.shader=null
         p.style=Paint.Style.STROKE;p.strokeWidth=resources.displayMetrics.density;p.color=0x45ffffff;c.drawRoundRect(phone,radius,radius,p);p.style=Paint.Style.FILL
-        val barW=if(settings.horizontalBar)w*.235f*(1f+.065f*abs(stretch))*lerpDemo(.42f,1f,demoReveal) else w*(.027f+.132f*expansion)*(1f-.10f*abs(stretch))
-        val barH=if(settings.horizontalBar)h*.17f*lerpDemo(.46f,1f,demoReveal) else h*(.25f+.04f*abs(stretch))
+        val barW=if(settings.horizontalBar)w*.235f*lerpDemo((124f+20f*level)/170f,1f,expansion)*(1f+.065f*abs(stretch))*lerpDemo(.42f,1f,demoReveal) else w*(.027f+.132f*expansion)*(1f-.10f*abs(stretch))
+        val barH=if(settings.horizontalBar)h*.17f*lerpDemo((8f-2.6f*abs(stretch))/58f,1f,expansion)*lerpDemo(.46f,1f,demoReveal) else h*(.25f+.04f*abs(stretch))
         val left=phone.left+w*.035f;val right=phone.right-barW-w*.035f
         val restX=left+(right-left)*side
         val x=if(settings.horizontalBar)lerpDemo(if(side>.75f)phone.right else if(side<.25f)phone.left-barW else restX,restX,demoReveal)else restX
-        val top=if(settings.horizontalBar)phone.top+(h-barH)*vertical else phone.top+h*.065f+(h*.83f-barH)*vertical
+        val top=if(settings.horizontalBar){val fullH=h*.17f;val fullTop=phone.top+(h-fullH)*vertical;val thinCenter=if(vertical<.25f)fullTop+fullH*.094f else if(vertical>.75f)fullTop+fullH*.906f else fullTop+fullH*.5f;lerpDemo(thinCenter,fullTop+fullH*.5f,expansion)-barH/2f}else phone.top+h*.065f+(h*.83f-barH)*vertical
         capsule.set(x,top,x+barW,top+barH)
         if(settings.horizontalBar){
             if(demoReveal<=.005f)return
             val phoneClip=c.save();clip.reset();clip.addRoundRect(phone,radius,radius,Path.Direction.CW);c.clipPath(clip)
             val rad=barH/2f
-            if(settings.sliderTheme!=2 || !materialLens.draw(c,p,capsule,rad,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1)) GlassMaterial.surface(c,p,capsule,rad,null,settings.sliderTheme,255,1f)
-            GlassMaterial.edge(c,p,capsule,rad,settings.sliderTheme,255,resources.displayMetrics.density)
+            if(settings.sliderTheme!=2 || expansion<.20f || !materialLens.draw(c,p,capsule,rad,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1)) GlassMaterial.surface(c,p,capsule,rad,null,settings.sliderTheme,255,expansion)
+            GlassMaterial.edge(c,p,capsule,rad,settings.sliderTheme,(255*expansion).toInt(),resources.displayMetrics.density)
             clip.reset();clip.addRoundRect(capsule,rad,rad,Path.Direction.CW)
-            val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.makeHorizontal(capsule,level,settings.motion),p);liquid.horizontalParticles(c,capsule,level,settings.motion,1f)
+            val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.makeHorizontal(capsule,level,settings.motion),p);if(expansion>.35f)liquid.horizontalParticles(c,capsule,level,settings.motion,expansion)
             val iconColor=if(settings.cyan)0xff00bed7.toInt()else if(level*barW>barH*.54f)0xff777777.toInt() else Color.WHITE
-            speaker.draw(c,capsule.left+barH*.54f,capsule.centerY(),barH/58f*.84f,level,iconColor)
+            if(expansion>.35f){val q=((expansion-.35f)/.65f).coerceIn(0f,1f);val alpha=(255*q*q*(3f-2f*q)).toInt();speaker.draw(c,capsule.left+barH*.54f,capsule.centerY(),barH/58f*.84f,level,(iconColor and 0x00ffffff) or (alpha shl 24))}
             c.restoreToCount(save);c.restoreToCount(phoneClip);return
         }
         if(settings.sliderTheme!=2 || !materialLens.draw(c,p,capsule,barW/2,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1))

@@ -1102,7 +1102,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             main.removeCallbacks(postMixerDismiss);main.removeCallbacks(finishDismiss)
         }
         v.onAdjustmentFinished = {
-            pressCount=2;ownDismissAfterMixer=true;refreshPostMixerDismiss()
+            pressCount=2;v.setVolume(volume());ownDismissAfterMixer=true;refreshPostMixerDismiss()
         }
         oldAttrs = WindowManager.LayoutParams().apply { copyFrom(w.attributes) }
         oldBackground = root.background
@@ -1286,7 +1286,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         main.removeCallbacks(postMixerDismiss);main.removeCallbacks(tick)
         capsule?.collapse()
         // The native dismiss animator must not change the root during our exit.
-        main.removeCallbacks(finishDismiss);main.postDelayed(finishDismiss,if(settings.horizontalBar)400L else 650L)
+        main.removeCallbacks(finishDismiss);main.postDelayed(finishDismiss,if(settings.horizontalBar && capsule?.isCompact()!=true)400L else 650L)
     }
     fun close() {
         if (closed) return
