@@ -1,4 +1,4 @@
-# iOSVolume — 0.9.5 Public Beta
+# iOSVolume — 0.9.6 Public Beta
 
 Experimental Samsung SystemUI LSPosed module by [s23_hype](https://t.me/s23_hype).
 
@@ -17,3 +17,5 @@ Requires Android 16+ and a compatible LSPosed/libxposed environment. Enable only
 Live screen samples are used in memory for glass effects; the module does not save or transmit frames. Report issues with device model, One UI version and relevant logs or a screen recording without private content.
 
 Based on GlassLayer 1.4.0 by drdisagree (revision bd2e7ceeace2ecf05703bf847901eecbf8b96ff5), GPLv3. AndroidLiquidGlass by Kyant, Apache 2.0. Original licenses retained.
+
+Advanced optical controls: reflection, rim brightness, shadow depth and tint strength (0–200%). Applies to volume lenses; compatibility mode bypasses refraction.

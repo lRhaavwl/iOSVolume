@@ -15,5 +15,5 @@ internal object VolumePalette{
         val lum=.2126f*Color.red(color)+.7152f*Color.green(color)+.0722f*Color.blue(color)
         return icon(settings,alpha(if(lum>145f)0xff48484d.toInt()else Color.WHITE,a))
     }
-    fun tint(settings:VolumeSettings, fallback:Int):Int=if(settings.glassTint==0)fallback else alpha(settings.glassTint,Color.alpha(fallback))
+    fun tint(settings:VolumeSettings, fallback:Int):Int=alpha(if(settings.glassTint==0)fallback else settings.glassTint,(Color.alpha(fallback)*settings.tintPercent.coerceIn(0,200)/100f).toInt())
 }

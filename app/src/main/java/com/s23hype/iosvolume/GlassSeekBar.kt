@@ -47,8 +47,8 @@ internal class GlassSeekBar(context:Context):SeekBar(context){
         if(targetHeld==to)return
         targetHeld=to;holdAnim?.cancel()
         holdAnim=ValueAnimator.ofFloat(held,to).apply{
-            duration=if(to>0f)170L else 280L
-            interpolator=PathInterpolator(.19f,.8f,.25f,1f)
+            duration=if(to>0f)210L else 350L
+            interpolator=if(to>0f)PathInterpolator(.19f,.8f,.25f,1f) else android.view.animation.OvershootInterpolator(.9f)
             addUpdateListener{held=it.animatedValue as Float;invalidate()}
             start()
         }
@@ -71,7 +71,8 @@ internal class GlassSeekBar(context:Context):SeekBar(context){
         val fraction=if(max>min)(progress-min).toFloat()/(max-min) else 0f
         val rtl=layoutDirection==View.LAYOUT_DIRECTION_RTL
         val x=left+(right-left)*(if(rtl)1f-fraction else fraction).coerceIn(0f,1f)
-        val half=px(3.2f+1.1f*held)
+        val motion=held.coerceIn(0f,1.1f)
+        val half=px(3.2f+2.0f*motion)
         track.set(left,y-half,right,y+half)
         paint.shader=null;paint.style=Paint.Style.FILL;paint.color=0xff303c4d.toInt()
         c.drawRoundRect(track,half,half,paint)
@@ -87,8 +88,8 @@ internal class GlassSeekBar(context:Context):SeekBar(context){
         paint.shader=null
         // The lens widens as it is pressed, while keeping the real native thumb
         // center and range. The bright bevel follows the same animated geometry.
-        val hw=px(14f+3.4f*held)
-        val hh=min(px(10f+2.6f*held),(height*.5f-px(1f)).coerceAtLeast(1f))
+        val hw=px(12.5f+6f*motion)
+        val hh=min(px(8.5f+4.4f*motion),(height*.5f-px(1f)).coerceAtLeast(1f))
         knob.set(x-hw,y-hh,x+hw,y+hh)
         val radius=hh
         paint.color=Color.argb((45+18*held).toInt(),8,15,28)

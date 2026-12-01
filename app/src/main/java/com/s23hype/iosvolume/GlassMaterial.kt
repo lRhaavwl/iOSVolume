@@ -55,7 +55,9 @@ internal class LiquidMaterial(private val density:Float){
     fun configure(settings:VolumeSettings){
         palette=settings
         val next=settings.refractionPercent.coerceIn(0,200)/100f
-        if(refraction!=next){refraction=next;tunedSoft=volumeStyle.copy(refraction=volumeStyle.refraction*next);tunedHeavy=heavyStyle.copy(refraction=heavyStyle.refraction*next)}
+        refraction=next
+        fun tune(base:LiquidGlassStyle)=base.copy(refraction=base.refraction*next,reflection=base.reflection*settings.reflectionPercent.coerceIn(0,200)/100f,rim=base.rim*settings.rimPercent.coerceIn(0,200)/100f,shadow=base.shadow*settings.depthPercent.coerceIn(0,200)/100f)
+        tunedSoft=tune(volumeStyle);tunedHeavy=tune(heavyStyle)
         blurGlass=settings.liquidBlur && settings.blurRadiusDp>0
     }
     fun draw(c:Canvas,p:Paint,r:RectF,rad:Float,source:Shader?,opacity:Int,tint:Int=0x3028282a,volumeOptics:Boolean=false,heavy:Boolean=false,softSource:Shader?=null):Boolean{
@@ -63,7 +65,7 @@ internal class LiquidMaterial(private val density:Float){
         val actualTint=if(volumeOptics)VolumePalette.tint(palette,tint)else tint
         // Refraction is still applied to the softened source; the glass rim stays sharp.
         val opticalSource=if(volumeOptics && blurGlass)softSource ?: source else source
-        if(volumeOptics && fast.draw(c,p,r,rad,opticalSource,opacity,actualTint,heavy,refraction))return true
+        if(volumeOptics && fast.draw(c,p,r,rad,opticalSource,opacity,actualTint,heavy,refraction,palette.reflectionPercent/100f,palette.rimPercent/100f,palette.depthPercent/100f))return true
         val shader=lens ?: return false
         if(failed || source==null || !c.isHardwareAccelerated || r.width()<1f || r.height()<1f)return false
         return try{
