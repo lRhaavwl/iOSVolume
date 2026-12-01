@@ -13,26 +13,27 @@ internal class VolumeOptics(private val density:Float){
     private var previousRadius=-1f
     private var previousHeavy=false
     private var previousTint=0
+    private var previousRefraction=-1f
     private var previousSource:Shader?=null
     private var failed=false
-    fun draw(c:Canvas,p:Paint,r:RectF,rad:Float,source:Shader,opacity:Int,tint:Int,heavy:Boolean):Boolean{
+    fun draw(c:Canvas,p:Paint,r:RectF,rad:Float,source:Shader,opacity:Int,tint:Int,heavy:Boolean,refraction:Float=1f):Boolean{
         val lens=shader ?: return false
         if(failed || !c.isHardwareAccelerated || r.width()<1f || r.height()<1f)return false
         return try{
             // Geometry uniforms only change when the shape changes; backdrop
             // binding only changes when a capture is actually published.
-            if(previous!=r || previousRadius!=rad || previousHeavy!=heavy || previousTint!=tint){
+            if(previous!=r || previousRadius!=rad || previousHeavy!=heavy || previousTint!=tint || previousRefraction!=refraction){
                 val radius=rad.coerceIn(0f,min(r.width(),r.height())*.5f)
                 val edge=(min(r.width(),r.height())*.27f).coerceAtMost(29f*density).coerceAtLeast(1f)
                 lens.setFloatUniform("center",r.centerX(),r.centerY())
                 lens.setFloatUniform("halfSize",r.width()*.5f,r.height()*.5f)
                 lens.setFloatUniform("radius",radius)
                 lens.setFloatUniform("edge",edge)
-                lens.setFloatUniform("bendStrength",edge*(if(heavy)1.14f else .62f))
+                lens.setFloatUniform("bendStrength",edge*(if(heavy)1.14f else .62f)*refraction.coerceIn(0f,2f))
                 lens.setFloatUniform("strength",if(heavy)1f else 0f)
                 lens.setFloatUniform("rimWidth",(2.5f*density).coerceAtLeast(1f))
                 lens.setFloatUniform("tint",Color.red(tint)/255f,Color.green(tint)/255f,Color.blue(tint)/255f,Color.alpha(tint)/255f)
-                previous.set(r);previousRadius=rad;previousHeavy=heavy;previousTint=tint
+                previous.set(r);previousRadius=rad;previousHeavy=heavy;previousTint=tint;previousRefraction=refraction
             }
             if(previousSource!==source){lens.setInputShader("image",source);previousSource=source}
             p.style=Paint.Style.FILL;p.color=Color.WHITE;p.shader=lens;p.alpha=opacity.coerceIn(0,255)

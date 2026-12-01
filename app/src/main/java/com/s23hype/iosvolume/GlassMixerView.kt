@@ -171,7 +171,14 @@ internal class GlassMixerView(
     // The expanded mixer has one material for its background AND all tracks.
     private var materialTheme=appSettings.resolvedMixerTheme
     private var heavyGlass=appSettings.glassStrength==1
+    private var liquidBlur=appSettings.liquidBlur && appSettings.blurRadiusDp>0
     private val morphLens=LiquidMaterial(d)
+    private fun configureOptics(settings:VolumeSettings){
+        materialLens.configure(settings);morphLens.configure(settings)
+        trackLenses.forEach{it.configure(settings)};appLenses.forEach{it.configure(settings)}
+        liquidBlur=settings.liquidBlur && settings.blurRadiusDp>0
+    }
+    init{configureOptics(appSettings)}
     private var showSystemVolume=appSettings.showSystemVolume
     private var showSoundModes=appSettings.showSoundModes
     private var allowMediaDuringCalls=appSettings.mediaDuringCalls
@@ -215,6 +222,7 @@ internal class GlassMixerView(
     private val tabs=RectF()
     private var tabPressed=false
     fun setAppSettings(settings:VolumeSettings){
+        configureOptics(settings)
         capsuleTheme=settings.sliderTheme;materialTheme=settings.resolvedMixerTheme;heavyGlass=settings.glassStrength==1;showSystemVolume=settings.showSystemVolume;showSoundModes=settings.showSoundModes;allowMediaDuringCalls=settings.mediaDuringCalls;appEnabled=settings.appVolume && settings.showMixerTabs;appPage.configure(appEnabled,settings.appPackages,settings.motion,settings.resolvedMixerTheme)
         if(!appEnabled && appsOpen)switchPage(false)
         if(active>=0 && !visibleStream(active)){active=-1;lastWritten=-1;lastTouchFraction=Float.NaN}
@@ -428,7 +436,7 @@ internal class GlassMixerView(
         if(!optical){
             // Every non-refractive track samples the real live blur, not the
             // already-rendered parent background or a clear translucent tint.
-            GlassMaterial.surface(c,paint,r,rad,if(materialTheme==2)backdrop else blurredBackdrop,materialTheme,alpha,1f)
+            GlassMaterial.surface(c,paint,r,rad,if(materialTheme==2 && !liquidBlur)backdrop ?: blurredBackdrop else blurredBackdrop ?: backdrop,materialTheme,alpha,1f)
             if(materialTheme==1){
                 paint.color=Color.argb((alpha*.12f).toInt(),230,238,250)
                 c.drawRoundRect(r,rad,rad,paint)
@@ -437,7 +445,7 @@ internal class GlassMixerView(
     }
     private fun drawPanelMaterial(c:Canvas,r:RectF,rad:Float,theme:Int,opacity:Int,lens:LiquidMaterial){
         if(theme!=2 || !lens.draw(c,p,r,rad,backdrop ?: blurredBackdrop,opacity,0x301c2331,volumeOptics=true,heavy=heavyGlass,softSource=blurredBackdrop))
-            GlassMaterial.surface(c,p,r,rad,if(theme==2)backdrop else blurredBackdrop,theme,opacity,1f)
+            GlassMaterial.surface(c,p,r,rad,if(theme==2 && !liquidBlur)backdrop ?: blurredBackdrop else blurredBackdrop ?: backdrop,theme,opacity,1f)
         GlassMaterial.edge(c,p,r,rad,theme,opacity,d)
     }
     private fun prepareGeometry() {

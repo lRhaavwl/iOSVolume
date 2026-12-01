@@ -1,11 +1,11 @@
-# iOSVolume — 0.9.0 Public Beta
+# iOSVolume — 0.9.1 Public Beta
 
 Experimental Samsung SystemUI LSPosed module by [s23_hype](https://t.me/s23_hype).
 
 ## Features
 - Adaptive volume capsule and thin edge rail with spring, wave and particle motion.
 - Optional landscape stacked-glass mixer with adjustable position.
-- Liquid Glass, Live Blur and Frosted materials.
+- Liquid Glass, Live Blur and Frosted materials, adjustable refraction (0–200%), blur radius (0–40 dp), and optional blur behind Liquid Glass.
 - System volume and supported Samsung per-app volume controls.
 - First-launch public beta confirmation, privacy information and optional Telegram invitation.
 

@@ -28,6 +28,11 @@ class MainActivity : Activity() {
     private lateinit var sliderChoice:GlassChoice
     private lateinit var backgroundChoice:GlassChoice
     private lateinit var strengthChoice:GlassChoice
+    private lateinit var refractionSlider:SeekBar
+    private lateinit var blurRadiusSlider:SeekBar
+    private lateinit var refractionLabel:TextView
+    private lateinit var blurRadiusLabel:TextView
+    private lateinit var liquidBlur:Switch
     private lateinit var startup: GlassChoice
     private lateinit var barStyle: GlassChoice
     private lateinit var motion: GlassChoice
@@ -96,6 +101,11 @@ class MainActivity : Activity() {
         matchMixer.isChecked=settings.matchMixer
         backgroundChoice.alpha=if(settings.matchMixer).65f else 1f
         strengthChoice.select(settings.glassStrength,animate)
+        refractionSlider.progress=settings.refractionPercent
+        blurRadiusSlider.progress=settings.blurRadiusDp
+        refractionLabel.text="Refraction · ${settings.refractionPercent}%"
+        blurRadiusLabel.text="Blur radius · ${settings.blurRadiusDp} dp"
+        liquidBlur.isChecked=settings.liquidBlur
         startup.select(if(settings.thinFirst)0 else 1,animate)
         barStyle.select(if(settings.horizontalBar)1 else 0,animate)
         motion.select(settings.motion,animate)
@@ -190,6 +200,31 @@ class MainActivity : Activity() {
         volumeAppearance.addView(text("Liquid Glass intensity",13f,0xffc7d1df.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14)})
         strengthChoice=GlassChoice(this,listOf("Soft","Heavy")){update(settings.copy(glassStrength=it))}
         volumeAppearance.addView(strengthChoice,LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
+        val optics=section("Glass & blur customization")
+        refractionLabel=text("Refraction",13f,0xffc7d1df.toInt())
+        optics.addView(refractionLabel)
+        fun tuningSlider(maximum:Int,description:String,change:(Int)->Unit)=SeekBar(this).apply{
+            max=maximum;contentDescription=description
+            progressTintList=ColorStateList.valueOf(0xffd8e6ff.toInt());thumbTintList=ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser && !updating)change(progress)}
+                override fun onStartTrackingTouch(bar:SeekBar?){}
+                override fun onStopTrackingTouch(bar:SeekBar?){}
+            })
+        }
+        refractionSlider=tuningSlider(200,"Liquid Glass refraction"){update(settings.copy(refractionPercent=it),false)}
+        optics.addView(refractionSlider,LinearLayout.LayoutParams(-1,dp(44)))
+        liquidBlur=Switch(this).apply{
+            text="Blur behind Liquid Glass";setTextColor(Color.WHITE)
+            setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(liquidBlur=checked))}
+        }
+        optics.addView(liquidBlur,LinearLayout.LayoutParams(-1,dp(48)))
+        blurRadiusLabel=text("Blur radius",13f,0xffc7d1df.toInt())
+        optics.addView(blurRadiusLabel)
+        blurRadiusSlider=tuningSlider(40,"Volume blur radius"){update(settings.copy(blurRadiusDp=it),false)}
+        optics.addView(blurRadiusSlider,LinearLayout.LayoutParams(-1,dp(44)))
+        optics.addView(text("Blur radius applies to Live Blur, Frosted and optional Liquid Glass blur. Higher blur can affect performance. Refraction follows your Soft / Heavy preset.",12f,0xffaab7ca.toInt()))
+        optics.addView(action("Reset glass & blur"){update(settings.copy(refractionPercent=100,blurRadiusDp=10,liquidBlur=false))},LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(8)})
         val position=section("Volume preview")
         preview=PositionPreview(this){next->update(next,false)}
         position.addView(preview,LinearLayout.LayoutParams(-1,dp(238)))
@@ -257,7 +292,7 @@ class MainActivity : Activity() {
         chooseApps=action("Choose apps"){pickApps()}
         apps.addView(chooseApps,LinearLayout.LayoutParams(-1,dp(44)))
         val about=section("About")
-        about.addView(text("0.9.0 · Public Beta",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        about.addView(text("0.9.1 · Public Beta",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
         about.addView(action("Public Beta information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.reviewBeta()},LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
         about.addView(action("Telegram · @s23_hype"){WelcomeFlow.openChannel(this)},LinearLayout.LayoutParams(-1,dp(46)))
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
@@ -428,13 +463,46 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
     private var demoReveal=1f
     private var positionAnimator:ValueAnimator?=null
     private var demoAnimator:ValueAnimator?=null
-    private var wallpaper:LinearGradient?=null
+    private var wallpaper:BitmapShader?=null
+    private var previewBitmap:Bitmap?=null
+    private var blurredWallpaper:BitmapShader?=null
+    private var previewBlurRadius=-1
+    private val previewBlur=MixerBackdropBlur()
+    private fun clearPreview(){wallpaper=null;previewBitmap=null;blurredWallpaper=null;previewBlurRadius=-1}
+    private fun previewShader(bitmap:Bitmap):BitmapShader=BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply{
+        setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+        setLocalMatrix(Matrix().apply{setScale(phone.width()/bitmap.width,phone.height()/bitmap.height);postTranslate(phone.left,phone.top)})
+    }
+    private fun updatePreviewWallpaper(){
+        if(wallpaper==null){
+            // Small synthetic texture makes refraction visible without sampling real screen content.
+            val bw=if(settings.horizontalBar)160 else 80;val bh=if(settings.horizontalBar)80 else 160
+            val bitmap=Bitmap.createBitmap(bw,bh,Bitmap.Config.ARGB_8888)
+            val canvas=Canvas(bitmap);val brush=Paint(Paint.ANTI_ALIAS_FLAG)
+            brush.shader=LinearGradient(0f,0f,bw.toFloat(),bh.toFloat(),intArrayOf(0xff25395b.toInt(),0xff746580.toInt(),0xff284f5c.toInt()),null,Shader.TileMode.CLAMP)
+            canvas.drawRect(0f,0f,bw.toFloat(),bh.toFloat(),brush);brush.shader=null
+            brush.color=0xff769aca.toInt();canvas.drawCircle(bw*.25f,bh*.25f,bw*.33f,brush)
+            brush.color=0xffb184b8.toInt();canvas.drawCircle(bw*.75f,bh*.73f,bw*.35f,brush)
+            brush.color=0x65e5f3ff;brush.strokeWidth=2f
+            for(i in -4..10){val x=i*bw*.19f;canvas.drawLine(x,0f,x+bw*.65f,bh.toFloat(),brush)}
+            previewBitmap=bitmap;wallpaper=previewShader(bitmap)
+        }
+        val radius=settings.blurRadiusDp
+        if(previewBlurRadius!=radius){
+            previewBlurRadius=radius
+            val raw=previewBitmap
+            blurredWallpaper=if(raw==null || radius==0)wallpaper else runCatching{
+                val scale=raw.width.toFloat()/phone.width().coerceAtLeast(1f)
+                previewShader(previewBlur.apply(raw,radius*resources.displayMetrics.density*scale))
+            }.getOrNull() ?: wallpaper
+        }
+    }
     private var previousTime=0L
     init{liquid.reset(level);contentDescription="Volume position preview. Drag to reposition."}
     fun applySettings(next:VolumeSettings,animate:Boolean){
         val changedPosition=next.right!=settings.right || next.height!=settings.height || next.thinFirst!=settings.thinFirst || next.horizontalBar!=settings.horizontalBar || next.landscapePositionX!=settings.landscapePositionX || next.landscapeY!=settings.landscapeY
-        if(next.horizontalBar!=settings.horizontalBar)wallpaper=null
-        settings=next
+        if(next.horizontalBar!=settings.horizontalBar)clearPreview()
+        settings=next;materialLens.configure(settings)
         val targetSide=if(next.horizontalBar)next.landscapePositionX else if(next.right)1f else 0f
         val targetY=if(next.horizontalBar)next.landscapeY else next.height
         val targetExpansion=if(next.thinFirst)0f else 1f
@@ -470,13 +538,14 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
         }
     }
     private fun lerpDemo(a:Float,b:Float,t:Float)=a+(b-a)*t
-    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);wallpaper=null}
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);clearPreview()}
     override fun onDraw(c:Canvas){
         val h=if(settings.horizontalBar)minOf(height*.84f,width*.90f/2.05f)else height*.94f
         val w=if(settings.horizontalBar)h*2.05f else h*.50f
         phone.set(width/2f-w/2f,height/2f-h/2f,width/2f+w/2f,height/2f+h/2f)
         val radius=minOf(w,h)*.13f
-        if(wallpaper==null)wallpaper=LinearGradient(phone.left,phone.top,phone.right,phone.bottom,intArrayOf(0xff25395b.toInt(),0xff746580.toInt(),0xff284f5c.toInt()),null,Shader.TileMode.CLAMP)
+        if(w<=0f || h<=0f)return
+        updatePreviewWallpaper()
         p.shader=wallpaper;p.alpha=255;c.drawRoundRect(phone,radius,radius,p);p.shader=null
         p.style=Paint.Style.STROKE;p.strokeWidth=resources.displayMetrics.density;p.color=0x45ffffff;c.drawRoundRect(phone,radius,radius,p);p.style=Paint.Style.FILL
         val barW=if(settings.horizontalBar)w*.235f*lerpDemo((124f+20f*level)/170f,1f,expansion)*(1f+.065f*abs(stretch))*lerpDemo(.42f,1f,demoReveal) else w*(.027f+.132f*expansion)*(1f-.10f*abs(stretch))
@@ -490,7 +559,7 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
             if(demoReveal<=.005f)return
             val phoneClip=c.save();clip.reset();clip.addRoundRect(phone,radius,radius,Path.Direction.CW);c.clipPath(clip)
             val rad=barH/2f
-            if(settings.sliderTheme!=2 || expansion<.20f || !materialLens.draw(c,p,capsule,rad,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1)) GlassMaterial.surface(c,p,capsule,rad,null,settings.sliderTheme,255,expansion)
+            if(settings.sliderTheme!=2 || expansion<.20f || !materialLens.draw(c,p,capsule,rad,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1,softSource=blurredWallpaper)) GlassMaterial.surface(c,p,capsule,rad,if(settings.sliderTheme!=2 || settings.liquidBlur)blurredWallpaper else wallpaper,settings.sliderTheme,255,expansion)
             GlassMaterial.edge(c,p,capsule,rad,settings.sliderTheme,(255*expansion).toInt(),resources.displayMetrics.density)
             clip.reset();clip.addRoundRect(capsule,rad,rad,Path.Direction.CW)
             val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.makeHorizontal(capsule,level,settings.motion),p);if(expansion>.35f)liquid.horizontalParticles(c,capsule,level,settings.motion,expansion)
@@ -498,8 +567,8 @@ private class PositionPreview(context:Context,private val changed:(VolumeSetting
             if(expansion>.35f){val q=((expansion-.35f)/.65f).coerceIn(0f,1f);val alpha=(255*q*q*(3f-2f*q)).toInt();speaker.draw(c,capsule.left+barH*.54f,capsule.centerY(),barH/58f*.84f,level,(iconColor and 0x00ffffff) or (alpha shl 24))}
             c.restoreToCount(save);c.restoreToCount(phoneClip);return
         }
-        if(settings.sliderTheme!=2 || !materialLens.draw(c,p,capsule,barW/2,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1))
-            GlassMaterial.surface(c,p,capsule,barW/2,null,settings.sliderTheme,255,expansion)
+        if(settings.sliderTheme!=2 || !materialLens.draw(c,p,capsule,barW/2,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1,softSource=blurredWallpaper))
+            GlassMaterial.surface(c,p,capsule,barW/2,if(settings.sliderTheme!=2 || settings.liquidBlur)blurredWallpaper else wallpaper,settings.sliderTheme,255,expansion)
         GlassMaterial.edge(c,p,capsule,barW/2,settings.sliderTheme,255,resources.displayMetrics.density)
         clip.reset();clip.addRoundRect(capsule,barW/2,barW/2,Path.Direction.CW)
         val save=c.save();c.clipPath(clip);p.color=Color.WHITE;c.drawPath(liquid.make(capsule,level,settings.motion),p)

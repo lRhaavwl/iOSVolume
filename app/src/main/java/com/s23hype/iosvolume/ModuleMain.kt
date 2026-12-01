@@ -417,7 +417,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar)else landscapeSettings(next)
                 val applied=if(mixer!=null) sessionStyle.copy(right=settings.right,height=settings.height,landscapeX=settings.landscapeX,landscapeY=settings.landscapeY) else sessionStyle
                 val moved = applied.right != settings.right || applied.height != settings.height || applied.landscapePositionX!=settings.landscapePositionX || applied.landscapeY!=settings.landscapeY
-                val materialChanged=applied.sliderTheme!=settings.sliderTheme || applied.resolvedMixerTheme!=settings.resolvedMixerTheme
+                val materialChanged=applied.sliderTheme!=settings.sliderTheme || applied.resolvedMixerTheme!=settings.resolvedMixerTheme || applied.liquidBlur!=settings.liquidBlur || applied.blurRadiusDp!=settings.blurRadiusDp || applied.refractionPercent!=settings.refractionPercent
                 settings = applied;settingsLoaded=true
                 if (installed) {
                     capsule?.setStyle(settings)
@@ -996,17 +996,19 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 val xy=IntArray(2);v.getLocationOnScreen(xy)
                 Rect(xy[0],xy[1],xy[0]+v.width,xy[1]+v.height)
             }
-            val margin=px(if(mixer?.isMorphing()==true) 32f else 18f)
+            val appearance=settings
+            val blurDp=appearance.blurRadiusDp.coerceIn(0,40)
+            val forMixer=mixer!=null
+            val morphing=mixer?.isMorphing()==true
+            val optical=if(forMixer)appearance.resolvedMixerTheme==2 || (appearance.sliderTheme==2 && morphing) else appearance.sliderTheme==2
+            val normalBlur=if(forMixer)appearance.resolvedMixerTheme!=2 || (appearance.sliderTheme!=2 && morphing) else appearance.sliderTheme!=2
+            val needsBlur=normalBlur || (optical && appearance.liquidBlur)
+            // Capture enough neighboring pixels for the blur and stronger lens distortion.
+            val baseMargin=if(morphing)32f else 18f
+            val margin=px(maxOf(baseMargin,if(needsBlur)blurDp*2f else 0f,if(optical)18f*appearance.refractionPercent/100f else 0f))
             r.inset(-margin, -margin); if (!r.intersect(bounds)) { close(); return }
             val display = root.display?.displayId ?: 0
             pending = true; val id = ++serial
-            val forMixer=mixer!=null
-            val optical=if(forMixer)settings.resolvedMixerTheme==2 ||
-                (settings.sliderTheme==2 && mixer?.isMorphing()==true) else settings.sliderTheme==2
-            // In pure Liquid Glass the sharp frame is the complete optical input.
-            // Only frost/blur (or mixed-material morphs) need a CPU blur texture.
-            val needsBlur=if(forMixer)settings.resolvedMixerTheme!=2 ||
-                (settings.sliderTheme!=2 && mixer?.isMorphing()==true) else settings.sliderTheme!=2
             val wanted=if(optical)captureScale.coerceAtLeast(.35f)else .30f
             val pixelLimit=if(optical){if(forMixer)360_000.0 else 125_000.0}else 160_000.0
             val scale=wanted.coerceAtMost(kotlin.math.sqrt(pixelLimit/(r.width().toDouble()*r.height())).toFloat()).coerceIn(.20f,1f)
@@ -1032,12 +1034,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                             android.graphics.Bitmap.createBitmap(captured,l,t,w,h)
                         } else captured
                     }.getOrNull() else null
-                    val blurred=if(needsBlur && bitmap!=null)runCatching{
+                    val blurred=if(needsBlur && bitmap!=null && blurDp==0)bitmap else if(needsBlur && bitmap!=null)runCatching{
                         // Keep the smaller blur texture at native size; the GPU maps
                         // it independently. Avoid allocating a second full-sized bitmap.
                         val ratio=(.26f/scale).coerceAtMost(1f)
                         val small=if(ratio<.99f)android.graphics.Bitmap.createScaledBitmap(bitmap,(bitmap.width*ratio).toInt().coerceAtLeast(2),(bitmap.height*ratio).toInt().coerceAtLeast(2),true)else bitmap
-                        mixerBlur.apply(small,px(10f)*scale*ratio)
+                        try{mixerBlur.apply(small,px(blurDp.toFloat())*scale*ratio)}finally{if(small!==bitmap)small.recycle()}
                     }.onFailure{Log.w("iOSVolume","Mixer blur unavailable",it)}.getOrNull() else null
                     main.post {
                         if (closed || id != serial || !pending) return@post
