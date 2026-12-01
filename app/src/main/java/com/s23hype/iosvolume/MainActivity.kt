@@ -53,12 +53,25 @@ class MainActivity : Activity() {
     private lateinit var showModes:Switch
     private lateinit var mediaDuringCalls:Switch
     private lateinit var body: LinearLayout
+    private lateinit var screenScroll:ScrollView
+    private lateinit var menu:LinearLayout
+    private lateinit var hero:View
+    private lateinit var pageTitle:TextView
+    private lateinit var backButton:TextView
+    private lateinit var footer:View
+    private val pageGroups=linkedMapOf<Int,MutableList<View>>()
+    private var currentPage=0
+    private val pageNames=listOf("Overview","Appearance","Colors & lighting","Layout & motion","Volume controls","About")
     private lateinit var atmosphere: SettingsAtmosphere
     private val panels=mutableListOf<LinearLayout>()
     private val glassViews=mutableListOf<View>()
     private var blurListener:java.util.function.Consumer<Boolean>?=null
     private var blurSupported=false
     private var settings=VolumeSettings()
+    private val saveHandler=android.os.Handler(android.os.Looper.getMainLooper())
+    private var savePending=false
+    private val saveLatest=Runnable{savePending=false;VolumeSettings.save(this,settings)}
+    private fun flushSettings(){if(savePending){saveHandler.removeCallbacks(saveLatest);saveLatest.run()}}
     private var updating=false
     private var themeBlend=0f
     private var themeAnimator:ValueAnimator?=null
@@ -69,7 +82,8 @@ class MainActivity : Activity() {
         if(next==settings)return
         val changedTheme=next.theme!=settings.theme
         settings=next
-        VolumeSettings.save(this,settings)
+        if(animate){saveHandler.removeCallbacks(saveLatest);saveLatest.run()}
+        else if(!savePending){savePending=true;saveHandler.postDelayed(saveLatest,70L)}
         render(animate)
         if(changedTheme)animateTheme(settings.theme.toFloat())
     }
@@ -143,39 +157,65 @@ class MainActivity : Activity() {
     }
     private fun colorLabel(color:Int):String=if(color==0)"Auto" else String.format(java.util.Locale.US,"#%06X",color and 0xffffff)
     private fun chooseColor(title:String,current:Int,defaultColor:Int,change:(Int)->Unit){
-        val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(10),dp(18),dp(6))}
-        val sample=View(this).apply{setBackgroundColor(if(current==0)0xfffafaf8.toInt()else current)}
-        layout.addView(sample,LinearLayout.LayoutParams(-1,dp(36)))
-        val field=EditText(this).apply{isSingleLine=true;hint="#RRGGBB";setText(if(current==0)"" else colorLabel(current));inputType=android.text.InputType.TYPE_CLASS_TEXT}
-        layout.addView(field,LinearLayout.LayoutParams(-1,dp(52)))
-        val presets=intArrayOf(0xfffafaf8.toInt(),0xff00b9d7.toInt(),0xff347bff.toInt(),0xffa66aff.toInt(),0xffed75bd.toInt(),0xff32c875.toInt(),0xffff9a35.toInt(),0xfff54852.toInt(),0xff111111.toInt())
-        for(row in presets.toList().chunked(3)){
-            val line=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-            for(color in row){
-                val chip=Button(this).apply{isAllCaps=false;text=colorLabel(color);textSize=10f;setTextColor(if(android.graphics.Color.luminance(color)>.45f)Color.BLACK else Color.WHITE)
-                    background=GradientDrawable().apply{setColor(color);cornerRadius=dp(12).toFloat()}
-                    setOnClickListener{field.setText(colorLabel(color))}
-                }
-                line.addView(chip,LinearLayout.LayoutParams(0,dp(43),1f).apply{setMargins(dp(2),dp(3),dp(2),dp(3))})
-            }
-            layout.addView(line)
+        val dialog=android.app.Dialog(this)
+        val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(18),dp(20),dp(18));background=shape(0xff161c28.toInt(),28,0xff3d495b.toInt())}
+        layout.addView(text(title,23f,Color.WHITE,true))
+        layout.addView(text("Choose any color",12f,0xffa7b5ca.toInt()).apply{setPadding(0,dp(4),0,dp(14))})
+        var chosen=if(current==0)0xfffafaf8.toInt()else current
+        var editing=false
+        val hsv=FloatArray(3);Color.colorToHSV(chosen,hsv)
+        val sample=text(colorLabel(chosen),18f,Color.BLACK,true).apply{gravity=Gravity.CENTER;background=shape(chosen,18)}
+        layout.addView(sample,LinearLayout.LayoutParams(-1,dp(76)))
+        val field=EditText(this).apply{isSingleLine=true;hint="#RRGGBB";setTextColor(Color.WHITE);setHintTextColor(0xff9caabf.toInt());setText(colorLabel(chosen));inputType=android.text.InputType.TYPE_CLASS_TEXT;setPadding(dp(13),0,dp(13),0);background=shape(0xff232c39.toInt(),14)}
+        layout.addView(field,LinearLayout.LayoutParams(-1,dp(49)).apply{topMargin=dp(12)})
+        val names=listOf("Hue","Saturation","Brightness")
+        val bars=ArrayList<SeekBar>()
+        val labels=ArrayList<TextView>()
+        fun redraw(fromField:Boolean=false){
+            sample.background=shape(chosen,18);sample.text=colorLabel(chosen);sample.setTextColor(if(Color.luminance(chosen)>.45f)Color.BLACK else Color.WHITE)
+            editing=true
+            if(!fromField){field.setText(colorLabel(chosen));field.setSelection(field.text.length)}
+            for(i in bars.indices){bars[i].progress=if(i==0)hsv[i].roundToInt().coerceIn(0,359)else (hsv[i]*100).roundToInt();labels[i].text=names[i]+"  "+bars[i].progress+(if(i==0)"°" else "%")}
+            editing=false
         }
-        layout.addView(Button(this).apply{text="System accent";isAllCaps=false;setOnClickListener{
-            field.setText(colorLabel(getColor(android.R.color.system_accent1_500)))
-        }})
+        for(i in 0..2){
+            val label=text(names[i],12f,0xffbdcadb.toInt(),true);labels.add(label)
+            layout.addView(label,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
+            val bar=SeekBar(this).apply{max=if(i==0)359 else 100;contentDescription=names[i];progressTintList=ColorStateList.valueOf(0xff90b8ff.toInt());thumbTintList=ColorStateList.valueOf(Color.WHITE)}
+            bars.add(bar);layout.addView(bar,LinearLayout.LayoutParams(-1,dp(34)))
+            bar.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                override fun onProgressChanged(view:SeekBar?,progress:Int,fromUser:Boolean){if(fromUser && !editing){hsv[i]=if(i==0)progress.toFloat()else progress/100f;chosen=Color.HSVToColor(hsv);redraw()}}
+                override fun onStartTrackingTouch(view:SeekBar?){}
+                override fun onStopTrackingTouch(view:SeekBar?){}
+            })
+        }
+        val swatches=intArrayOf(0xfffafaf8.toInt(),0xff00b9d7.toInt(),0xff347bff.toInt(),0xffa66aff.toInt(),0xffed75bd.toInt(),0xff32c875.toInt(),0xffff9a35.toInt(),0xfff54852.toInt(),0xff111111.toInt())
+        for(row in swatches.toList().chunked(5)){
+            val line=LinearLayout(this).apply{gravity=Gravity.CENTER;orientation=LinearLayout.HORIZONTAL}
+            for(color in row){val swatch=View(this).apply{background=shape(color,50,0x55ffffff);contentDescription=colorLabel(color);isClickable=true;isFocusable=true;setOnClickListener{chosen=color;Color.colorToHSV(chosen,hsv);redraw();performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)}}
+                line.addView(swatch,LinearLayout.LayoutParams(0,dp(29),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})}
+            layout.addView(line,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
+        }
         field.addTextChangedListener(object:android.text.TextWatcher{
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
-            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){val raw=s.toString().trim().removePrefix("#");if(raw.length==6)runCatching{sample.setBackgroundColor(Color.parseColor("#"+raw))}}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){if(editing)return;val raw=s.toString().trim().removePrefix("#");if(raw.length==6){val next=runCatching{Color.parseColor("#"+raw)}.getOrNull();if(next!=null){chosen=next;Color.colorToHSV(chosen,hsv);redraw(true)}}}
             override fun afterTextChanged(s:android.text.Editable?){}
         })
-        val dialog=android.app.AlertDialog.Builder(this).setTitle(title).setView(layout).setNegativeButton("Cancel",null)
-            .setNeutralButton("Reset"){_,_->change(defaultColor)}.setPositiveButton("Apply",null).create()
-        dialog.setOnShowListener{dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+        layout.addView(action("System accent"){chosen=getColor(android.R.color.system_accent1_500);Color.colorToHSV(chosen,hsv);redraw()},LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(9)})
+        val actions=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+        actions.addView(action("Reset"){change(defaultColor);dialog.dismiss()},LinearLayout.LayoutParams(0,dp(45),1f).apply{rightMargin=dp(6)})
+        actions.addView(action("Cancel"){dialog.dismiss()},LinearLayout.LayoutParams(0,dp(45),1f).apply{rightMargin=dp(6)})
+        actions.addView(action("Apply"){
             val raw=field.text.toString().trim().removePrefix("#")
-            val color=if(raw.length==6)runCatching{Color.parseColor("#"+raw)}.getOrNull()else null
-            if(color==null)field.error="Enter six hex digits, e.g. #00B9D7" else {change(color);dialog.dismiss()}
-        }}
-        dialog.show()
+            val valid=if(raw.length==6)runCatching{Color.parseColor("#"+raw)}.getOrNull()else null
+            if(valid==null)field.error="Enter six hex digits" else {change(valid);dialog.dismiss()}
+        }.apply{background=shape(0xff91b7ff.toInt(),16);setTextColor(0xff0d1b32.toInt())},LinearLayout.LayoutParams(0,dp(45),1f))
+        layout.addView(actions,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+        val scroll=ScrollView(this).apply{isVerticalScrollBarEnabled=false;addView(layout)}
+        dialog.setContentView(scroll);redraw();dialog.show()
+        dialog.window?.apply{setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));setLayout((resources.displayMetrics.widthPixels-dp(32)).coerceAtMost(dp(430)),WindowManager.LayoutParams.WRAP_CONTENT);setDimAmount(.65f);setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)}
+        layout.alpha=0f;layout.scaleX=.94f;layout.scaleY=.94f;layout.translationY=dp(18).toFloat()
+        layout.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(290L).setInterpolator(PathInterpolator(.2f,.8f,.25f,1f)).start()
     }
     private fun pickApps(){
         val intent=android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
@@ -194,20 +234,60 @@ class MainActivity : Activity() {
     }
     private fun section(title:String):LinearLayout{
         val group=LinearLayout(this).apply{
-            orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(15),dp(16),dp(15))
+            orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(17),dp(18),dp(17))
         }
         panels.add(group);glassViews.add(group)
-        group.background=materialFor(group,26f)
-        group.elevation=dp(3).toFloat()
+        group.background=materialFor(group,24f)
+        group.elevation=0f
         body.addView(group,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(15)})
-        group.addView(text(title,17f,Color.WHITE,true),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(12)})
+        group.addView(text(title,19f,Color.WHITE,true),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(12)})
         return group
+    }
+    private fun shape(color:Int,radius:Int=20,stroke:Int=0):GradientDrawable=GradientDrawable().apply{
+        setColor(color);cornerRadius=dp(radius).toFloat();if(stroke!=0)setStroke(dp(1),stroke)
+    }
+    private fun menuRow(title:String,subtitle:String,symbol:String,page:Int):View{
+        val line=LinearLayout(this).apply{
+            orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(15),dp(13),dp(15),dp(13))
+            background=RippleDrawable(ColorStateList.valueOf(0x24ffffff),shape(0xff171b25.toInt(),22,0xff292f3b.toInt()),null)
+            isClickable=true;isFocusable=true;contentDescription="$title, $subtitle"
+            setOnClickListener{performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);showPage(page,true)}
+            setOnTouchListener{v,event->when(event.actionMasked){
+                MotionEvent.ACTION_DOWN->v.animate().scaleX(.975f).scaleY(.975f).setDuration(100).start()
+                MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->v.animate().scaleX(1f).scaleY(1f).setDuration(250).setInterpolator(android.view.animation.OvershootInterpolator(.9f)).start()
+            };false}
+        }
+        line.addView(text(symbol,22f,0xffb7d4ff.toInt(),true).apply{gravity=Gravity.CENTER;background=shape(0xff26344a.toInt(),14)},LinearLayout.LayoutParams(dp(46),dp(46)))
+        val labels=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(13),0,dp(8),0)}
+        labels.addView(text(title,16f,Color.WHITE,true));labels.addView(text(subtitle,12f,0xffa0a9ba.toInt()).apply{setPadding(0,dp(3),0,0)})
+        line.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+        line.addView(text("›",27f,0xffa5b1c7.toInt()).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(dp(24),-2))
+        return line
+    }
+    private fun showPage(page:Int,animate:Boolean){
+        currentPage=page.coerceIn(0,pageNames.lastIndex)
+        pageTitle.text=if(currentPage==0)"iOSVolume" else pageNames[currentPage]
+        backButton.visibility=if(currentPage==0)View.INVISIBLE else View.VISIBLE
+        hero.visibility=if(currentPage==0)View.VISIBLE else View.GONE
+        menu.visibility=if(currentPage==0)View.VISIBLE else View.GONE
+        footer.visibility=if(currentPage==0 || currentPage==5)View.VISIBLE else View.GONE
+        val visible=pageGroups[currentPage].orEmpty()
+        for(group in panels){group.animate().cancel();group.alpha=1f;group.translationY=0f;group.scaleX=1f;group.scaleY=1f;group.visibility=if(group in visible)View.VISIBLE else View.GONE}
+        if(currentPage!=3)preview.stopDemo()
+        screenScroll.scrollTo(0,0)
+        if(animate){
+            val entering=if(currentPage==0)listOf(hero,menu)else visible
+            entering.forEachIndexed{i,v->
+                v.animate().cancel();v.alpha=0f;v.translationY=dp(18).toFloat();v.scaleX=.985f;v.scaleY=.985f
+                v.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay((i*38L).coerceAtMost(140L)).setDuration(330L).setInterpolator(PathInterpolator(.18f,.8f,.25f,1f)).start()
+            }
+        }
+        body.requestLayout()
     }
     private fun action(label:String,onClick:()->Unit)=Button(this).apply{
         text=label;isAllCaps=false;textSize=14f;setTextColor(Color.WHITE)
         minHeight=0;minimumHeight=0;setPadding(dp(14),0,dp(14),0)
-        val bg=materialFor(this,15f)
-        glassViews.add(this)
+        val bg=shape(0xff242b38.toInt(),16,0xff384151.toInt())
         background=RippleDrawable(ColorStateList.valueOf(0x30ffffff),bg,null)
         setOnTouchListener{v,e->
             when(e.actionMasked){MotionEvent.ACTION_DOWN->v.animate().scaleX(.96f).scaleY(.94f).setDuration(110L).start()
@@ -226,7 +306,7 @@ class MainActivity : Activity() {
         root.post{RefreshTarget.apply(window,root)}
         atmosphere=SettingsAtmosphere(this)
         root.addView(atmosphere,FrameLayout.LayoutParams(-1,-1))
-        val scroll=ScrollView(this).apply{isFillViewport=true;isVerticalScrollBarEnabled=false;clipToPadding=false}
+        val scroll=ScrollView(this).apply{isFillViewport=true;isVerticalScrollBarEnabled=false;clipToPadding=false};screenScroll=scroll
         body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(20),dp(20),dp(24))}
         scroll.addView(body,FrameLayout.LayoutParams(-1,-2));root.addView(scroll,FrameLayout.LayoutParams(-1,-1))
         root.setOnApplyWindowInsetsListener{_,insets->
@@ -234,11 +314,23 @@ class MainActivity : Activity() {
             body.setPadding(dp(20)+bars.left,dp(20)+bars.top,dp(20)+bars.right,dp(24)+bars.bottom)
             insets
         }
-        val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(8),dp(8),dp(8),dp(12))}
-        header.addView(DepthEmblem(this,0),LinearLayout.LayoutParams(-1,dp(156)))
-        header.addView(text("iOSVolume",34f,Color.WHITE,true).apply{gravity=Gravity.CENTER;letterSpacing=-.035f})
-        header.addView(text("by s23_hype",13f,0xffa4acbd.toInt()).apply{gravity=Gravity.CENTER})
-        body.addView(header)
+        val toolbar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(6),0,dp(8))}
+        backButton=text("‹",35f,0xffd7e5ff.toInt(),true).apply{gravity=Gravity.CENTER;contentDescription="Back to menu";isClickable=true;isFocusable=true;background=shape(0xff222a37.toInt(),15);setOnClickListener{showPage(0,true)}}
+        toolbar.addView(backButton,LinearLayout.LayoutParams(dp(44),dp(44)))
+        pageTitle=text("iOSVolume",25f,Color.WHITE,true).apply{gravity=Gravity.CENTER;letterSpacing=-.025f}
+        toolbar.addView(pageTitle,LinearLayout.LayoutParams(0,dp(50),1f))
+        toolbar.addView(text("β",17f,0xffb7d4ff.toInt(),true).apply{gravity=Gravity.CENTER;background=shape(0xff202b3e.toInt(),15)},LinearLayout.LayoutParams(dp(44),dp(44)))
+        body.addView(toolbar)
+        val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(12),dp(12),dp(12),dp(17));background=shape(0xff151b27.toInt(),28,0xff2a3547.toInt())}
+        header.addView(DepthEmblem(this,0),LinearLayout.LayoutParams(-1,dp(108)))
+        header.addView(text("Make it yours",29f,Color.WHITE,true).apply{gravity=Gravity.CENTER;letterSpacing=-.035f})
+        header.addView(text("Public Beta 0.9.4  ·  s23_hype",12f,0xffa4b3cc.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
+        body.addView(header,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
+        hero=header
+        menu=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        body.addView(menu,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(17)})
+        val entries=listOf(Triple("Appearance","Glass, blur and refraction","◈"),Triple("Colors & lighting","Fill, icons and edge glow","◉"),Triple("Layout & motion","Position, preview and animation","≋"),Triple("Volume controls","Mixer, calls and individual apps","☷"),Triple("About","Beta information and support","ⓘ"))
+        entries.forEachIndexed{i,item->menu.addView(menuRow(item.first,item.second,item.third,i+1),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})}
         val appearance=section("App theme")
         themeChoice=GlassChoice(this,listOf("Frosted Glass","Live Blur","Liquid Glass")){update(settings.copy(theme=it))}
         appearance.addView(themeChoice,LinearLayout.LayoutParams(-1,dp(48)))
@@ -346,7 +438,8 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(mediaDuringCalls=checked))}
         }
         behavior.addView(mediaDuringCalls,LinearLayout.LayoutParams(-1,dp(52)))
-        behavior.addView(text("Adds a separate Media slider to the expanded mixer when call volume is active.",12f,0xffaab7ca.toInt()))
+        val callHint=text("Adds a separate Media slider to the expanded mixer when call volume is active.",12f,0xffaab7ca.toInt())
+        behavior.addView(callHint)
         val animations=section("Animation style")
         motion=GlassChoice(this,listOf("Classic","Wave","Particles")){update(settings.copy(motion=it));preview.playDemo()}
         animations.addView(motion,LinearLayout.LayoutParams(-1,dp(48)))
@@ -364,12 +457,23 @@ class MainActivity : Activity() {
         chooseApps=action("Choose apps"){pickApps()}
         apps.addView(chooseApps,LinearLayout.LayoutParams(-1,dp(44)))
         val about=section("About")
-        about.addView(text("0.9.3 · Public Beta",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        about.addView(text("0.9.4 · Public Beta",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
         about.addView(action("Public Beta information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.reviewBeta()},LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
         about.addView(action("Telegram · @s23_hype"){WelcomeFlow.openChannel(this)},LinearLayout.LayoutParams(-1,dp(46)))
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         about.addView(action("Open source licenses"){showLicenses()},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
-        body.addView(text("Made by s23_hype",11f,0xffaab7ca.toInt()).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(20)})
+        footer=text("Made by s23_hype",11f,0xffaab7ca.toInt()).apply{gravity=Gravity.CENTER}
+        body.addView(footer,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(20)})
+        pageGroups[1]=mutableListOf(appearance,volumeAppearance,optics)
+        pageGroups[2]=mutableListOf(colors,lighting)
+        pageGroups[3]=mutableListOf(position,behavior,animations)
+        pageGroups[4]=mutableListOf(visibility,apps)
+        pageGroups[5]=mutableListOf(about)
+        // Keep a single view instance for each setting; move call and cyan controls into their relevant menus.
+        behavior.removeView(cyan);colors.addView(cyan,LinearLayout.LayoutParams(-1,dp(48)))
+        behavior.removeView(mediaDuringCalls);visibility.addView(mediaDuringCalls,LinearLayout.LayoutParams(-1,dp(52)))
+        behavior.removeView(callHint);visibility.addView(callHint,LinearLayout.LayoutParams(-1,-2))
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(currentPage!=0)showPage(0,true)else finish()}
         for(choice in listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,landscapeSide,startup,barStyle,motion,glowChoice)){
             choice.source={atmosphere.sourceFor(choice)};glassViews.add(choice)
         }
@@ -377,7 +481,7 @@ class MainActivity : Activity() {
         atmosphere.onFrame={if(settings.theme==2)glassViews.forEach{if(it.isShown && it.getGlobalVisibleRect(visibleGlass))it.postInvalidateOnAnimation()}}
         scroll.setOnScrollChangeListener{_,_,_,_,_->if(settings.theme==2)glassViews.forEach{it.invalidate()}}
         setContentView(root);root.requestApplyInsets()
-        render(false);applyTheme()
+        render(false);applyTheme();showPage(savedInstanceState?.getInt("menu_page",0) ?: 0,false)
         blurListener=java.util.function.Consumer<Boolean>{enabled->runOnUiThread{
             if(!isDestroyed){blurSupported=enabled;applyTheme();runCatching{window.setBackgroundBlurRadius(if(enabled)dp(blurRadius())else 0)}}
         }}
@@ -387,13 +491,11 @@ class MainActivity : Activity() {
             if(!isDestroyed){welcome=WelcomeFlow(this);welcome?.show(false)}
             if(!entrancePlayed && !isDestroyed){
                 entrancePlayed=true
-                (listOf<View>(header)+panels).forEachIndexed{i,v->
-                    v.alpha=0f;v.translationY=dp(16).toFloat();v.scaleX=.965f;v.scaleY=.965f;v.rotationX=4f;v.cameraDistance=dp(1800).toFloat()
-                    v.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).rotationX(0f).setStartDelay(i*45L).setDuration(460L).setInterpolator(PathInterpolator(.2f,.75f,.25f,1f)).start()
-                }
+                showPage(currentPage,true)
             }
         }
     }
+    override fun onSaveInstanceState(outState:Bundle){outState.putInt("menu_page",currentPage);super.onSaveInstanceState(outState)}
     private fun showLicenses(){
         val credits=runCatching{assets.open("licenses/credits.txt").bufferedReader().use{it.readText()}}.getOrDefault("See the source repository for licenses.")
         android.app.AlertDialog.Builder(this).setTitle("Open source licenses").setMessage(credits).setPositiveButton("Close",null)
@@ -405,9 +507,9 @@ class MainActivity : Activity() {
         android.app.AlertDialog.Builder(this).setTitle(title).setMessage(content).setPositiveButton("Close",null).show()
     }
     override fun onResume(){super.onResume();if(::atmosphere.isInitialized)atmosphere.resumeMotion()}
-    override fun onPause(){if(::atmosphere.isInitialized)atmosphere.pauseMotion();if(::preview.isInitialized)preview.stopDemo();super.onPause()}
+    override fun onPause(){flushSettings();if(::atmosphere.isInitialized)atmosphere.pauseMotion();if(::preview.isInitialized)preview.stopDemo();super.onPause()}
     override fun onDestroy(){
-        welcome?.dismiss();welcome=null
+        flushSettings();welcome?.dismiss();welcome=null
         themeAnimator?.cancel();if(::atmosphere.isInitialized)atmosphere.pauseMotion()
         blurListener?.let{runCatching{windowManager.removeCrossWindowBlurEnabledListener(it)}}
         super.onDestroy()
@@ -453,15 +555,15 @@ private class GlassChoice(context:Context,labels:List<String>,private val change
     }
     override fun onDraw(c:Canvas){
         val radius=17*d
-        p.color=0x25101825;c.drawRoundRect(0f,0f,width.toFloat(),height.toFloat(),radius,radius,p)
+        p.color=0xff121720.toInt();c.drawRoundRect(0f,0f,width.toFloat(),height.toFloat(),radius,radius,p)
         val w=(width-paddingLeft-paddingRight).toFloat()/childCount.coerceAtLeast(1)
         val x=paddingLeft+w*position
         selectedRect.set(x,paddingTop.toFloat(),x+w,height-paddingBottom.toFloat())
         if(material.toInt()!=2 || !lens.draw(c,p,selectedRect,13*d,source?.invoke(),255,0x353c536d)){
-            p.color=Color.argb(if(material.toInt()==0)74 else 46,225,240,255)
+            p.color=0xff354662.toInt()
             c.drawRoundRect(selectedRect,13*d,13*d,p)
         }
-        GlassMaterial.edge(c,p,selectedRect,13*d,material.toInt(),255,d)
+        p.style=Paint.Style.STROKE;p.strokeWidth=.75f*d;p.color=0x558da9d1;c.drawRoundRect(selectedRect,13*d,13*d,p);p.style=Paint.Style.FILL
         super.onDraw(c)
     }
     override fun onDetachedFromWindow(){animator?.cancel();super.onDetachedFromWindow()}
@@ -486,11 +588,11 @@ private class SettingsAtmosphere(context:Context):View(context){
         val angle=phase*2f*PI.toFloat()
         val w=width.toFloat().coerceAtLeast(1f);val h=height.toFloat().coerceAtLeast(1f)
         return LinearGradient(w*(.12f+.10f*sin(angle))-dx,-dy,w*(.88f+.08f*cos(angle))-dx,h-dy,
-            intArrayOf(0xff03060a.toInt(),0xff19283e.toInt(),0xff241a32.toInt(),0xff071217.toInt()),floatArrayOf(0f,.36f,.68f,1f),Shader.TileMode.CLAMP)
+            intArrayOf(0xff080b11.toInt(),0xff111924.toInt(),0xff151a26.toInt(),0xff090e16.toInt()),floatArrayOf(0f,.36f,.68f,1f),Shader.TileMode.CLAMP)
     }
     private var animator:ValueAnimator?=null
-    private val colors=intArrayOf(0x50355999,0x00355999)
-    private val violet=intArrayOf(0x403b2859,0x003b2859)
+    private val colors=intArrayOf(0x28355999,0x00355999)
+    private val violet=intArrayOf(0x203b2859,0x003b2859)
     fun setMaterial(value:Float,live:Boolean){material=value;nativeBlur=live;invalidate()}
     fun resumeMotion(){
         if(animator!=null)return
@@ -690,12 +792,12 @@ private class SettingsGlassDrawable(private val owner:View,private val radiusDp:
         r.set(bounds)
         val rad=(radiusDp*density).coerceAtMost(min(r.width(),r.height())*.5f)
         val mode=theme()
-        if(mode!=2 || !lens.draw(canvas,p,r,rad,source(),230,0x40182035)){
+        if(mode!=2 || !lens.draw(canvas,p,r,rad,source(),245,0x65151b26)){
             p.style=Paint.Style.FILL;p.shader=null
-            p.color=Color.argb(if(mode==0)44 else 16,225,235,250)
+            p.color=Color.argb(if(mode==0)30 else 20,190,205,225)
             canvas.drawRoundRect(r,rad,rad,p)
         }
-        GlassMaterial.edge(canvas,p,r,rad,mode,255,density)
+        p.style=Paint.Style.STROKE;p.strokeWidth=.75f*density;p.color=0x284f637f;c.drawRoundRect(r,rad,rad,p);p.style=Paint.Style.FILL
     }
     override fun setAlpha(alpha:Int){}
     override fun setColorFilter(filter:ColorFilter?){}

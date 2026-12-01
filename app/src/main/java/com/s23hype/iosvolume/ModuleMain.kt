@@ -359,7 +359,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         keepHudForKey()
     }
     fun keyPulse(stream:Int) {
-        if(closed || stream!=panelStream())return
+        if(closed || stockOnly || stream!=panelStream() || !dialog.isShowing)return
         if(closing)reviveForKey()
         val now=SystemClock.uptimeMillis()
         // FROM_KEY is a fallback for firmware missing Samsung DOWN/UP.
@@ -383,20 +383,22 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private var settings = landscapeSettings(cachedSettings)
     private var settingsLoaded=haveCachedSettings
+    private var stockOnly=false
+    private fun settleStock(){stockOnly=true;main.removeCallbacks(prepare);stopWatchingFirstDraw()}
     private var latestState: Any? = null
     private var firstDrawRoot: View? = null
     private val firstDraw = ViewTreeObserver.OnPreDrawListener {
-        if(closed || installed) true else {
+        if(closed || installed || stockOnly) true else {
             // Gate the native frame while the stream and custom window are being prepared.
             // Unsupported panels immediately keep their normal Samsung rendering.
             val supported=mediaOnly()
             val stream=panelStream()
-            val waiting=SystemClock.uptimeMillis()-startedAt<160L
+            val waiting=SystemClock.uptimeMillis()-startedAt<220L
             if(waiting && (supported || stream<0)) {
                 main.removeCallbacks(prepare);main.post(prepare)
                 firstDrawRoot?.postInvalidateOnAnimation()
                 false
-            } else true
+            } else {settleStock();true}
         }
     }
     private var observerRegistered = false
@@ -425,7 +427,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     mixer?.setMotion(settings.motion)
                     mixer?.setAppSettings(settings)
                     if (moved && mixer==null) reposition() else if(materialChanged)resetCapture()
-                } else { main.removeCallbacks(prepare); main.post(prepare) }
+                } else if(!stockOnly) { main.removeCallbacks(prepare); main.post(prepare) }
             }
         }
     }
@@ -484,7 +486,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 if(layoutWaitStarted==0L)layoutWaitStarted=SystemClock.uptimeMillis()
                 val exact=kotlin.math.abs(xy[0]-target.left)<=px(8f) && kotlin.math.abs(xy[1]-target.top)<=px(8f)
                 // Do not accept a displaced OEM window solely because time elapsed.
-                val ready=visibleWindow(root,target) && exact
+                val ready=visibleWindow(root,target) && (exact || (entranceStarted && kotlin.math.abs(xy[0]-target.left)<=px(12f) && kotlin.math.abs(xy[1]-target.top)<=px(12f)))
                 if(!ready)root.postInvalidateOnAnimation()
                 else if(!entranceStarted){
                     entranceStarted=true
@@ -862,7 +864,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         firstDrawRoot = null
     }
     fun panelUpdated(state: Any?) {
-        if (closed) return
+        if (closed || stockOnly) return
         rememberState(state)
         observeKey(state)
         if(closing)return
@@ -870,7 +872,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         else if (mediaOnly()) updateVolume()
     }
     private fun preparePanel() {
-        if (closed || installed) return
+        if (closed || installed || stockOnly) return
+        // A delayed callback must not take over a native dialog that already drew.
+        if(SystemClock.uptimeMillis()-startedAt>=220L){settleStock();return}
         if(!settingsLoaded && SystemClock.uptimeMillis()-startedAt<60L){main.removeCallbacks(prepare);main.postDelayed(prepare,12L);return}
         try {
             val root = window?.decorView as? FrameLayout
@@ -880,18 +884,18 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 install(root)
                 return
             }
-            if (SystemClock.uptimeMillis() - startedAt < 1000L) main.postDelayed(prepare, 16L)
+            if (SystemClock.uptimeMillis() - startedAt < 220L) main.postDelayed(prepare, 16L)
             else {
                 val panel=dialog.field("panelView")
                 val state=panel?.field("panelState") ?: latestState
                 Log.w("iOSVolume","Stock fallback: stream=${panelStream()}, display=${screenBounds()}, safe=${safeBounds()}, expanded=${state.call("isExpanded")}, dual=${state.call("isDualAudio")}, locked=${keyguard.isKeyguardLocked}")
-                stopWatchingFirstDraw()
+                settleStock()
             }
         } catch (e: Throwable) { Log.e("iOSVolume", "Prepare failed", e); close() }
     }
     fun isActive(): Boolean = !closed
     fun sync(state: Any? = null) {
-        if (closed) return
+        if (closed || stockOnly) return
         rememberState(state)
         observeKey(state)
         if(closing)return
@@ -1293,9 +1297,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     fun close() {
         if (closed) return
+        val dismissCustom=(committed || entranceStarted) && dialog.isShowing
+        // Never expose the restored native children in an active custom session.
         closed = true; pending = false; serial++; frameTiming.detach();main.removeCallbacks(captureTimeout);main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume)
         main.removeCallbacks(mixerTimeout); main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss)
         ownDismissAfterMixer=false
+        if(dismissCustom)runCatching{dialog.dismiss()}.onFailure{Log.w("iOSVolume","Custom dismissal failed",it)}
         mixer?.dispose(); mixer?.let { decor?.removeView(it) }; mixer=null
         stopWatchingFirstDraw()
         if (observerRegistered) runCatching { dialog.context.contentResolver.unregisterContentObserver(settingsObserver) }
