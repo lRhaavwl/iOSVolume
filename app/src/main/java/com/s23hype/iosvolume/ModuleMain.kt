@@ -531,7 +531,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             main.post {
                 if (closed || nativeExit || id != settingsSerial) return@post
                 // Geometry style is fixed for one transient HUD; the next key uses the new style.
-                val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar)else landscapeSettings(next)
+                val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar,portraitLandscape=settings.portraitLandscape)else landscapeSettings(next)
                 val applied=if(mixer!=null) sessionStyle.copy(right=settings.right,height=settings.height,landscapeX=settings.landscapeX,landscapeY=settings.landscapeY) else sessionStyle
                 val moved = applied.right != settings.right || applied.height != settings.height || applied.landscapePositionX!=settings.landscapePositionX || applied.landscapeY!=settings.landscapeY
                 val materialChanged=applied.sliderTheme!=settings.sliderTheme || applied.resolvedMixerTheme!=settings.resolvedMixerTheme || applied.liquidBlur!=settings.liquidBlur || applied.blurRadiusDp!=settings.blurRadiusDp || applied.refractionPercent!=settings.refractionPercent || applied.safeGlass!=settings.safeGlass
@@ -849,7 +849,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         return bounds.width()>=px(245f) && bounds.height()>=px(250f)
     }
     private fun mixerAllowed() = VolumeRoute.supported(activeAudioStream) && !installedLocked && !locked() && supportedWindow()
-    fun ownsDismissAnimation():Boolean=installed && (!installedLocked || committed) && !closed && !nativeExit && !nativeExpansionRequested()
+    fun ownsDismissAnimation():Boolean=installed && committed && !closed && !nativeExit && !nativeExpansionRequested()
     private fun nativeExpansionRequested():Boolean=!nativeExpanded && (dialog.field("panelView")?.field("panelState") ?: latestState).call("isExpanded")==true
     fun keepMixerOpen(): Boolean = !closed && !closing &&
         (if(mixer!=null) mixerAllowed() && SystemClock.uptimeMillis()<mixerDeadline else ownDismissAfterMixer && mediaOnly())
@@ -957,7 +957,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(stableSurface){
             serial++;pending=false;main.removeCallbacks(tick);main.removeCallbacks(mixerTimeout)
             if(compact){old.open(true);old.setVolume(volume())}else old.resumeFromMixer(volume())
-            lastGlassFrame?.let{old.setBackdrop(lastBlurFrame,lastGlassCrop,lastGlassX,lastGlassY,it)}
+            if(lastGlassCrop.contains(planned(true)))lastGlassFrame?.let{old.setBackdrop(lastBlurFrame,lastGlassCrop,lastGlassX,lastGlassY,it)} else old.clearBackdrop()
             old.visibility=View.VISIBLE
             view.dispose();root.removeView(view)
             mixer=null;mixerClosing=false;ignoreOpeningTouch=false;mixerDeadline=0L;mixerOriginalFlags=null
@@ -1002,7 +1002,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     mixer=null;restoringCapsule=false;mixerClosing=false;mixerDeadline=0L;mixerOriginalFlags=null
                     mixerGraceUntil=SystemClock.uptimeMillis()+2000L
                     if(compact){old.open(true);old.setVolume(volume())}else old.resumeFromMixer(volume())
-                    lastGlassFrame?.let{old.setBackdrop(lastBlurFrame,lastGlassCrop,lastGlassX,lastGlassY,it)}
+                    if(lastGlassCrop.contains(planned(true)))lastGlassFrame?.let{old.setBackdrop(lastBlurFrame,lastGlassCrop,lastGlassX,lastGlassY,it)} else old.clearBackdrop()
                     old.visibility=View.VISIBLE
                     resetCapture()
                     if(scheduleDismiss){ownDismissAfterMixer=true;refreshPostMixerDismiss()}
@@ -1201,7 +1201,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun planned(forceCapsule:Boolean=false): Rect {
         val bounds = safeBounds()
         if(settings.horizontalBar){
-            val sw=px(204f).coerceAtMost(bounds.width());val sh=px(80f).coerceAtMost(bounds.height())
+            val sw=px(if(settings.portraitLandscape)230f else 204f).coerceAtMost(bounds.width());val sh=px(if(settings.portraitLandscape)100f else 80f).coerceAtMost(bounds.height())
             val mw=px(300f).coerceAtMost(bounds.width());val mh=px(430f).coerceAtMost(bounds.height())
             val x=settings.landscapePositionX;val y=settings.landscapeY
             val slotLeft=bounds.left+((bounds.width()-sw)*x).toInt()
@@ -1220,9 +1220,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(forceCapsule || (!stableSurface && (mixer==null || restoringCapsule))) return Rect(left, top, left+px(100f), top+px(230f))
         val landscape=bounds.width()>bounds.height()
         val mw=if(landscape)px(340f).coerceAtMost(bounds.width())else (bounds.width()*.76f).toInt().coerceAtLeast(px(245f)).coerceAtMost(bounds.width())
-        val mh=if(landscape)(bounds.height()-px(12f)).coerceIn(px(230f),px(350f))else (bounds.height()*.38f).toInt().coerceIn(px(280f).coerceAtMost(bounds.height()),px(350f).coerceAtMost(bounds.height()))
+        val mh=if(landscape)(bounds.height()-px(12f)).coerceIn(px(230f).coerceAtMost(bounds.height()),px(350f).coerceAtMost(bounds.height()))else (bounds.height()*.38f).toInt().coerceIn(px(280f).coerceAtMost(bounds.height()),px(350f).coerceAtMost(bounds.height()))
         val mx=if(settings.right) bounds.right-mw else bounds.left
-        val my=(top-px(24f)).coerceIn(bounds.top,(bounds.bottom-mh).coerceAtLeast(bounds.top))
+        val my=(top-px(24f)).coerceIn(maxOf(bounds.top,top+px(230f)-mh),minOf(top,(bounds.bottom-mh).coerceAtLeast(bounds.top)))
         return Rect(mx,my,mx+mw,my+mh)
     }
     private fun capture() {
@@ -1373,7 +1373,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             main.removeCallbacks(postMixerDismiss);main.removeCallbacks(finishDismiss)
         }
         v.onAdjustmentFinished = {
-            pressCount=2;if(remoteRequested<0)v.setVolume(volume());ownDismissAfterMixer=true;refreshPostMixerDismiss()
+            pressCount=2;if(remoteRequested<0)v.syncActualVolume(volume());ownDismissAfterMixer=true;refreshPostMixerDismiss()
         }
         oldAttrs = WindowManager.LayoutParams().apply { copyFrom(w.attributes) }
         oldBackground = root.background
@@ -1587,11 +1587,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         main.removeCallbacks(postMixerDismiss);main.removeCallbacks(tick)
         capsule?.collapse()
         // The native dismiss animator must not change the root during our exit.
-        main.removeCallbacks(finishDismiss);main.postDelayed(finishDismiss,if(settings.horizontalBar && capsule?.isCompact()!=true)400L else 650L)
+        main.removeCallbacks(finishDismiss);main.postDelayed(finishDismiss,if(settings.horizontalBar && !settings.portraitLandscape && capsule?.isCompact()!=true)400L else 650L)
     }
     fun close(fromStop:Boolean=false) {
         if (closed) return
-        val dismissCustom=!fromStop && (committed || (entranceStarted && !installedLocked)) && dialog.isShowing
+        val dismissCustom=!fromStop && committed && dialog.isShowing
         // Never expose the restored native children in an active custom session.
         closed = true; pending = false; serial++; frameTiming.detach();main.removeCallbacks(captureTimeout);main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume)
         main.removeCallbacks(mixerTimeout); main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss);main.removeCallbacks(nativeExitTimeout)

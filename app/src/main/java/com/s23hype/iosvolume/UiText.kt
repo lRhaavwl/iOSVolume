@@ -4,6 +4,8 @@ import android.app.LocaleManager
 import android.os.LocaleList
 internal object UiText {
     private val words=mapOf(
+        "Classic horizontal" to ("Классический горизонтальный" to "أفقي كلاسيكي"),
+        "Classic horizontal rotates the portrait capsule motion. Horizontal styles apply only in landscape." to ("Классический горизонтальный стиль поворачивает анимацию вертикальной капсулы. Горизонтальные стили действуют только в альбомном режиме." to "يدير النمط الأفقي الكلاسيكي حركة الكبسولة العمودية. تعمل الأنماط الأفقية في الوضع العرضي فقط."),
         "One-tap presets" to ("Готовые стили" to "أنماط جاهزة"),
         "Crystal" to ("Кристалл" to "كريستال"),
         "Aurora glass" to ("Сияющее стекло" to "زجاج الشفق"),

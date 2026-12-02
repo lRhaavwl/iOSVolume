@@ -699,11 +699,12 @@ internal class GlassMixerView(
         val elastic=when {raw>1f -> ((raw-1f)*4f).coerceAtMost(1f);raw<0f -> (raw*4f).coerceAtLeast(-1f);else -> (delta*8f).coerceIn(-.85f,.85f)}
         if(abs(elastic)>.025f)stretchPulse(i,elastic)
         val value=(fraction*maxima[i]).roundToInt().coerceIn(minima[i],maxima[i])
-        if(lastWritten==value) return
+        if(lastWritten==value && (levels[i]*maxima[i]).roundToInt()==value) return
         lastWritten=value
         try {
             if((levels[i]*maxima[i]).roundToInt()!=value) audio.setStreamVolume(streams[i],value,0)
             levels[i]=audio.getStreamVolume(streams[i]).toFloat()/maxima[i]
+            if((levels[i]*maxima[i]).roundToInt()!=value)lastWritten=-1
         } catch(e:Exception) { android.util.Log.w("iOSVolume","Stream adjustment rejected: "+names[i],e);lastWritten=-1;levels[i]=runCatching{audio.getStreamVolume(streams[i]).toFloat()/maxima[i]}.getOrDefault(levels[i]).coerceIn(0f,1f) }
         refreshLevels(); animateLevels()
     }

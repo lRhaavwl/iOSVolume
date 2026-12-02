@@ -156,7 +156,7 @@ class MainActivity : Activity() {
         stepHaptics.isChecked=settings.stepHaptics
         batteryGlass.isChecked=settings.batteryGlass
         hudDuration.select(settings.hudDuration,animate)
-        barStyle.select(if(settings.horizontalBar)1 else 0,animate)
+        barStyle.select(if(!settings.horizontalBar)0 else if(settings.portraitLandscape)2 else 1,animate)
         motion.select(settings.motion,animate)
         val y=if(special)settings.landscapeY else settings.height
         if(height.progress!=(y*100).toInt())height.progress=(y*100).toInt()
@@ -363,7 +363,7 @@ class MainActivity : Activity() {
         val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(12),dp(12),dp(12),dp(17));background=shape(0xff151b27.toInt(),28,0xff2a3547.toInt())}
         header.addView(DepthEmblem(this,0),LinearLayout.LayoutParams(-1,dp(108)))
         header.addView(text("Make it yours",29f,Color.WHITE,true).apply{gravity=Gravity.CENTER;letterSpacing=-.035f})
-        header.addView(text("${tr("Public Beta")} 0.9.17  ·  s23_hype",12f,0xffa4b3cc.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
+        header.addView(text("${tr("Public Beta")} 0.9.18  ·  s23_hype",12f,0xffa4b3cc.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
         body.addView(header,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         hero=header
         menu=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -441,7 +441,7 @@ class MainActivity : Activity() {
         lighting.addView(glowSlider,LinearLayout.LayoutParams(-1,dp(44)))
         lighting.addView(text("Sound Assistant-inspired lighting follows the spring, volume level and shrinking edge rail. Works with all materials.",12f,0xffaab7ca.toInt()))
         val position=section("Volume preview")
-        preview=PositionPreview(this){next->update(next,false)}
+        preview=PositionPreview(this){next->update(settings.copy(right=next.right,height=next.height,landscapeX=next.landscapeX,landscapeY=next.landscapeY),false)}
         position.addView(preview,LinearLayout.LayoutParams(-1,dp(238)))
         val demo=action("Play animation"){preview.playDemo()}
         position.addView(demo,LinearLayout.LayoutParams(-1,dp(44)).apply{topMargin=dp(8)})
@@ -472,9 +472,9 @@ class MainActivity : Activity() {
         position.addView(height,LinearLayout.LayoutParams(-1,dp(40)))
         val behavior=section("Volume behavior")
         behavior.addView(text("Landscape volume style",13f,0xffc7d1df.toInt()))
-        barStyle=GlassChoice(this,listOf("Default capsule","Stacked glass")){update(settings.copy(horizontalBar=it==1))}
+        barStyle=GlassChoice(this,listOf("Default capsule","Stacked glass","Classic horizontal")){update(settings.copy(horizontalBar=it!=0,portraitLandscape=it==2))}
         behavior.addView(barStyle,LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
-        behavior.addView(text("Stacked glass is landscape only. Both styles support the thin edge rail. Swipe right to raise volume in stacked glass.",12f,0xffaab7ca.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
+        behavior.addView(text("Classic horizontal rotates the portrait capsule motion. Horizontal styles apply only in landscape.",12f,0xffaab7ca.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
         startup=GlassChoice(this,listOf("Thin first","Full first")){update(settings.copy(thinFirst=it==0))}
         behavior.addView(startup,LinearLayout.LayoutParams(-1,dp(45)))
         keepFull=Switch(this).apply{text=tr("Always full capsule");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(keepFull=checked))}}
@@ -518,7 +518,7 @@ class MainActivity : Activity() {
         apps.addView(chooseApps,LinearLayout.LayoutParams(-1,dp(44)))
         val about=section("About")
         about.addView(action("Language"){UiText.choose(this)},LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(8)})
-        about.addView(text("0.9.17 · ${tr("Public Beta")}",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        about.addView(text("0.9.18 · ${tr("Public Beta")}",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
         about.addView(action("Public Beta information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.reviewBeta()},LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
         about.addView(action("Telegram · @s23_hype"){WelcomeFlow.openChannel(this)},LinearLayout.LayoutParams(-1,dp(46)))
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
@@ -746,7 +746,7 @@ private class PositionPreview(context:Context,private val interactive:Boolean=tr
     private var previousTime=0L
     init{liquid.reset(level);contentDescription="Volume position preview. Drag to reposition."}
     fun applySettings(next:VolumeSettings,animate:Boolean){
-        val changedPosition=next.right!=settings.right || next.height!=settings.height || next.thinFirst!=settings.thinFirst || next.horizontalBar!=settings.horizontalBar || next.landscapePositionX!=settings.landscapePositionX || next.landscapeY!=settings.landscapeY
+        val changedPosition=next.right!=settings.right || next.height!=settings.height || next.thinFirst!=settings.thinFirst || next.keepFull!=settings.keepFull || next.portraitLandscape!=settings.portraitLandscape || next.horizontalBar!=settings.horizontalBar || next.landscapePositionX!=settings.landscapePositionX || next.landscapeY!=settings.landscapeY
         if(next.horizontalBar!=settings.horizontalBar)clearPreview()
         settings=next;materialLens.configure(settings);edgeGlow.configure(settings)
         val targetSide=if(next.horizontalBar)next.landscapePositionX else if(next.right)1f else 0f
@@ -774,7 +774,7 @@ private class PositionPreview(context:Context,private val interactive:Boolean=tr
                 val t=it.animatedValue as Float
                 fun smooth(x:Float):Float{val z=x.coerceIn(0f,1f);return z*z*(3f-2f*z)}
                 demoReveal=if(settings.horizontalBar)when{t<.10f->smooth(t/.10f);t<.83f->1f;t<.96f->1f-smooth((t-.83f)/.13f);else->smooth((t-.96f)/.04f)}else 1f
-                expansion=when{t<.14f->smooth(t/.14f);t<.48f->1f;t<.64f->1f-smooth((t-.48f)/.16f);t<.86f->0f;else->smooth((t-.86f)/.14f)*(if(settings.thinFirst)0f else 1f)}
+                expansion=if(settings.keepFull)1f else when{t<.14f->smooth(t/.14f);t<.48f->1f;t<.64f->1f-smooth((t-.48f)/.16f);t<.86f->0f;else->smooth((t-.86f)/.14f)*(if(settings.thinFirst)0f else 1f)}
                 level=when{t<.18f->.55f;t<.38f->.55f+.40f*smooth((t-.18f)/.20f);t<.56f->.95f;t<.78f->.95f-.64f*smooth((t-.56f)/.22f);else->.31f+.24f*smooth((t-.78f)/.22f)}
                 stretch=.7f*sin(t*4f*PI.toFloat())*sin(t*PI.toFloat())
                 val now=System.nanoTime();val dt=if(previousTime==0L)1f/60f else ((now-previousTime)/1e9f).coerceIn(.004f,.06f)
@@ -801,17 +801,24 @@ private class PositionPreview(context:Context,private val interactive:Boolean=tr
         val x=if(settings.horizontalBar)lerpDemo(if(side>.75f)phone.right else if(side<.25f)phone.left-barW else restX,restX,demoReveal)else restX
         val top=if(settings.horizontalBar){val fullH=h*.17f;val fullTop=phone.top+(h-fullH)*vertical;val thinCenter=if(vertical<.25f)fullTop+fullH*.094f else if(vertical>.75f)fullTop+fullH*.906f else fullTop+fullH*.5f;lerpDemo(thinCenter,fullTop+fullH*.5f,expansion)-barH/2f}else phone.top+h*.065f+(h*.83f-barH)*vertical
         capsule.set(x,top,x+barW,top+barH)
+        if(settings.horizontalBar && settings.portraitLandscape){
+            val unit=minOf(w/740f,h/360f)
+            val slotW=230f*unit;val slotH=100f*unit
+            val sx=phone.left+(w-slotW)*side;val sy=phone.top+(h-slotH)*vertical
+            ClassicLandscapeGeometry.shape(capsule,unit,slotH,level,expansion,demoReveal,stretch,0f,vertical)
+            capsule.offset(sx,sy)
+        }
         if(settings.horizontalBar){
             if(demoReveal<=.005f)return
             val phoneClip=c.save();clip.reset();clip.addRoundRect(phone,radius,radius,Path.Direction.CW);c.clipPath(clip)
-            val rad=barH/2f
+            val rad=capsule.height()/2f
             edgeGlow.halo(c,capsule,rad,true,demoReveal,expansion,level,abs(stretch).coerceIn(0f,1f))
             if(settings.sliderTheme!=2 || expansion<.20f || !materialLens.draw(c,p,capsule,rad,wallpaper,255,volumeOptics=true,heavy=settings.glassStrength==1,softSource=blurredWallpaper)) GlassMaterial.surface(c,p,capsule,rad,if(settings.sliderTheme!=2 || settings.liquidBlur || settings.safeGlass)blurredWallpaper else wallpaper,settings.sliderTheme,255,expansion)
             GlassMaterial.edge(c,p,capsule,rad,settings.sliderTheme,(255*expansion).toInt(),resources.displayMetrics.density)
             clip.reset();clip.addRoundRect(capsule,rad,rad,Path.Direction.CW)
             val save=c.save();c.clipPath(clip);p.color=settings.fillColor;c.drawPath(liquid.makeHorizontal(capsule,level,settings.motion),p);if(expansion>.35f)liquid.horizontalParticles(c,capsule,level,settings.motion,expansion)
-            val iconColor=if(level*barW>barH*.54f)VolumePalette.filledIcon(settings,255)else VolumePalette.icon(settings,Color.WHITE)
-            if(expansion>.35f){val q=((expansion-.35f)/.65f).coerceIn(0f,1f);val alpha=(255*q*q*(3f-2f*q)).toInt();speaker.draw(c,capsule.left+barH*.54f,capsule.centerY(),barH/58f*.84f,level,(iconColor and 0x00ffffff) or (alpha shl 24))}
+            val iconColor=if(level*capsule.width()>capsule.height()*.54f)VolumePalette.filledIcon(settings,255)else VolumePalette.icon(settings,Color.WHITE)
+            if(expansion>.35f){val q=((expansion-.35f)/.65f).coerceIn(0f,1f);val alpha=(255*q*q*(3f-2f*q)).toInt();speaker.draw(c,if(settings.portraitLandscape)capsule.left+capsule.width()*.19f else capsule.left+capsule.height()*.54f,capsule.centerY(),capsule.height()/58f*.84f,level,(iconColor and 0x00ffffff) or (alpha shl 24))}
             c.restoreToCount(save)
             edgeGlow.rim(c,capsule,rad,true,demoReveal,expansion,level,abs(stretch).coerceIn(0f,1f))
             c.restoreToCount(phoneClip);return
@@ -837,7 +844,10 @@ private class PositionPreview(context:Context,private val interactive:Boolean=tr
                 val h=phone.height()
                 if(h>0){
                     if(settings.horizontalBar){
-                        val bw=phone.width()*.235f;val bh=h*.17f;val margin=phone.width()*.035f
+                        val unit=minOf(phone.width()/740f,h/360f)
+                        val bw=if(settings.portraitLandscape)230f*unit else phone.width()*.235f
+                        val bh=if(settings.portraitLandscape)100f*unit else h*.17f
+                        val margin=if(settings.portraitLandscape)0f else phone.width()*.035f
                         val x=((e.x-phone.left-margin-bw/2f)/(phone.width()-2*margin-bw).coerceAtLeast(1f)).coerceIn(0f,1f)
                         val y=((e.y-phone.top-bh/2f)/(h-bh).coerceAtLeast(1f)).coerceIn(0f,1f)
                         changed(settings.copy(landscapeX=x,landscapeY=y))

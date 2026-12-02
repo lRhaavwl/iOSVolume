@@ -16,7 +16,8 @@ internal class RemoteVolume(private val panel:Any){
     private var cachedSender:Sender?=null
     private var lastResolveAt=-1000L
     private fun sender():Sender? {
-        cachedSender?.let{return it}
+        val currentStore=panel.field("storeInteractor")
+        cachedSender?.let{if(it.store===currentStore)return it else cachedSender=null}
         val now=android.os.SystemClock.uptimeMillis()
         if(now-lastResolveAt<100L)return null
         lastResolveAt=now
