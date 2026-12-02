@@ -15,15 +15,15 @@ internal object ClassicLandscapeGeometry {
         val p=level.coerceIn(0f,1f)
         val elastic=stretch.coerceIn(-1.12f,1.12f)
         val squeeze=hold.coerceIn(0f,1f)
-        val thin=8f-2.6f*abs(elastic).coerceIn(0f,1f)
-        val thickness=(mix(thin,58f,e)-1.4f*abs(elastic)*e)*d*mix(.84f,1f,v)*(1f-.09f*squeeze)
-        val base=mix(124f+20f*p,166f+7f*p,e)*d
+        val thin=7.5f-2.2f*abs(elastic).coerceIn(0f,1f)
+        val thickness=(mix(thin,52f,e)-1.4f*abs(elastic)*e)*d*mix(.84f,1f,v)*(1f-.09f*squeeze)
+        val base=mix(118f+18f*p,154f+6f*p,e)*d
         val strength=mix(1.65f,1f,e)
         val left=32f*d-max(-elastic,0f)*17f*d*strength
         val right=32f*d+base+max(elastic,0f)*17f*d*strength
         val length=(right-left)*mix(.64f,1f,v)*(1f-.045f*squeeze)
         val cx=(left+right)*.5f
-        val rest=mix(7.5f,43f,e)*d
+        val rest=mix(7.5f,39f,e)*d
         val edge=mix(-thickness*.52f,rest,v)
         val cy=when{
             vertical<.25f->edge

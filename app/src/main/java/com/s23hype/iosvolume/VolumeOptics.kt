@@ -12,6 +12,7 @@ internal class VolumeOptics(private val density:Float){
     private val previous=RectF()
     private var previousRadius=-1f
     private var previousHeavy=false
+    private var previousHud=false
     private var previousTint=0
     private var previousRefraction=-1f
     private var previousReflection=-1f
@@ -19,13 +20,13 @@ internal class VolumeOptics(private val density:Float){
     private var previousDepth=-1f
     private var previousSource:Shader?=null
     private var failed=false
-    fun draw(c:Canvas,p:Paint,r:RectF,rad:Float,source:Shader,opacity:Int,tint:Int,heavy:Boolean,refraction:Float=1f,reflection:Float=1f,rim:Float=1f,depth:Float=1f):Boolean{
+    fun draw(c:Canvas,p:Paint,r:RectF,rad:Float,source:Shader,opacity:Int,tint:Int,heavy:Boolean,refraction:Float=1f,reflection:Float=1f,rim:Float=1f,depth:Float=1f,hud:Boolean=false):Boolean{
         val lens=shader ?: return false
         if(failed || !c.isHardwareAccelerated || r.width()<1f || r.height()<1f)return false
         return try{
             // Geometry uniforms only change when the shape changes; backdrop
             // binding only changes when a capture is actually published.
-            if(previous!=r || previousRadius!=rad || previousHeavy!=heavy || previousTint!=tint || previousRefraction!=refraction || previousReflection!=reflection || previousRim!=rim || previousDepth!=depth){
+            if(previous!=r || previousRadius!=rad || previousHeavy!=heavy || previousHud!=hud || previousTint!=tint || previousRefraction!=refraction || previousReflection!=reflection || previousRim!=rim || previousDepth!=depth){
                 val radius=rad.coerceIn(0f,min(r.width(),r.height())*.5f)
                 val edge=(min(r.width(),r.height())*.27f).coerceAtMost(29f*density).coerceAtLeast(1f)
                 lens.setFloatUniform("center",r.centerX(),r.centerY())
@@ -33,13 +34,17 @@ internal class VolumeOptics(private val density:Float){
                 lens.setFloatUniform("radius",radius)
                 lens.setFloatUniform("edge",edge)
                 lens.setFloatUniform("bendStrength",edge*(if(heavy)1.32f else .83f)*refraction.coerceIn(0f,2f))
+                // Body refraction stays in the same physical range as the capsule
+                // shrinks. Limit the rim width relative to the narrow dimension.
+                lens.setFloatUniform("bodyStrength",if(hud) (if(heavy)8f else 5f)*density*refraction.coerceIn(0f,2f) else 0f)
+                lens.setFloatUniform("hud",if(hud)1f else 0f)
                 lens.setFloatUniform("strength",if(heavy)1f else 0f)
-                lens.setFloatUniform("rimWidth",(2.8f*density).coerceAtLeast(1f))
+                lens.setFloatUniform("rimWidth",if(hud) min(1.0f*density,min(r.width(),r.height())*.10f).coerceAtLeast(.35f) else (2.8f*density).coerceAtLeast(1f))
                 lens.setFloatUniform("reflectionGain",reflection.coerceIn(0f,2f))
                 lens.setFloatUniform("rimGain",rim.coerceIn(0f,2f))
                 lens.setFloatUniform("depthGain",depth.coerceIn(0f,2f))
                 lens.setFloatUniform("tint",Color.red(tint)/255f,Color.green(tint)/255f,Color.blue(tint)/255f,Color.alpha(tint)/255f)
-                previous.set(r);previousRadius=rad;previousHeavy=heavy;previousTint=tint;previousRefraction=refraction;previousReflection=reflection;previousRim=rim;previousDepth=depth
+                previous.set(r);previousRadius=rad;previousHeavy=heavy;previousHud=hud;previousTint=tint;previousRefraction=refraction;previousReflection=reflection;previousRim=rim;previousDepth=depth
             }
             if(previousSource!==source){lens.setInputShader("image",source);previousSource=source}
             p.style=Paint.Style.FILL;p.color=Color.WHITE;p.shader=lens;p.alpha=opacity.coerceIn(0,255)
@@ -56,6 +61,8 @@ internal class VolumeOptics(private val density:Float){
             uniform float radius;
             uniform float edge;
             uniform float bendStrength;
+            uniform float bodyStrength;
+            uniform float hud;
             uniform float strength;
             uniform float rimWidth;
             uniform float reflectionGain;
@@ -75,7 +82,10 @@ internal class VolumeOptics(private val density:Float){
                     if(len>0.001)normal=o/len*sign(p);
                     else normal=q.x>q.y?float2(sign(p.x),0.0):float2(0.0,sign(p.y));
                 }
-                float2 coord=pos-normal*bendStrength*bend;
+                float2 uv=clamp(p/max(halfSize,float2(1.0)),float2(-1.0),float2(1.0));
+                float2 body=uv*(0.78+0.22*dot(uv,uv));
+                // One body sample, continuous from the center to the edges.
+                float2 coord=pos-normal*bendStrength*bend-body*bodyStrength;
                 half4 col=image.eval(coord);
                 if(strength>0.5 && bend>0.12){
                     float2 split=normal*min(bendStrength*0.035,1.5)*bend;
@@ -83,7 +93,7 @@ internal class VolumeOptics(private val density:Float){
                     col.b=mix(col.b,image.eval(coord+split).b,half(bend*0.48));
                 }
                 half lum=dot(col.rgb,half3(0.2126,0.7152,0.0722));
-                col.rgb=clamp(mix(half3(lum),col.rgb,half(1.15)),0.0,1.0);
+                col.rgb=clamp(mix(half3(lum),col.rgb,half(mix(1.15,1.04,hud))),0.0,1.0);
                 col.rgb=mix(col.rgb,half3(tint.rgb),half(tint.a));
                 if(band>0.0){
                     float light=clamp(dot(normal,float2(-0.707,-0.707)),0.0,1.0);
@@ -96,6 +106,7 @@ internal class VolumeOptics(private val density:Float){
                     float lit=mix(0.54,0.78,strength)*rimGain*rim*(0.20+0.58*light)
                         +reflection*(bend*0.12*light+bevel*(0.025+0.13*grazing));
                     float dark=mix(0.92,1.20,strength)*depthGain*(bend*0.06+bevel*0.10)*shade;
+                    lit*=mix(1.0,0.26,hud);
                     col.rgb+=half3(lit-dark*col.a);
                     col.a=clamp(max(col.a,half(lit+dark)),0.0,1.0);
                 }

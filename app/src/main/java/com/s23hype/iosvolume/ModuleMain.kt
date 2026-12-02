@@ -423,6 +423,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun keepHudForKey() {
         lastKeyActivity=SystemClock.uptimeMillis()
+        if(mixer==null)capsule?.hardwarePress()
         if(mixer==null && committed) { ownDismissAfterMixer=true;refreshPostMixerDismiss() }
         else if(mixer!=null && !mixerClosing)touchMixerTimeout()
     }
