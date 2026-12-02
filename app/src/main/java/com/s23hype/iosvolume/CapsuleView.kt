@@ -12,6 +12,32 @@ import kotlin.math.*
 internal class CapsuleView(context: Context, initial: Float, private val adjust: (Float) -> Unit, private val failure: () -> Unit, private val frameReady: () -> Unit) : View(context) {
     private val d = resources.displayMetrics.density
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val percentPaint=Paint(Paint.ANTI_ALIAS_FLAG).apply{
+        textAlign=Paint.Align.CENTER;typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+    }
+    private var percentValue=-1
+    private var percentLabel=""
+    private var lastStepHaptic=0L
+    fun volumeStepHaptic(){
+        val now=SystemClock.uptimeMillis()
+        if(palette.stepHaptics && now-lastStepHaptic>=45L){
+            lastStepHaptic=now
+            performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        }
+    }
+    private fun drawPercentage(c:Canvas,fill:Path,x:Float,y:Float,alpha:Int){
+        if(!palette.showPercent || alpha<5)return
+        val value=(target.coerceIn(0f,1f)*100f).roundToInt()
+        if(value!=percentValue){percentValue=value;percentLabel="$value%"}
+        percentPaint.textSize=dp(11f)
+        val baseline=y-(percentPaint.ascent()+percentPaint.descent())*.5f
+        val empty=c.save()
+        c.clipOutPath(fill);percentPaint.color=VolumePalette.icon(palette,Color.argb(alpha,242,242,245))
+        c.drawText(percentLabel,x,baseline,percentPaint);c.restoreToCount(empty)
+        val full=c.save()
+        c.clipPath(fill);percentPaint.color=VolumePalette.filledIcon(palette,alpha)
+        c.drawText(percentLabel,x,baseline,percentPaint);c.restoreToCount(full)
+    }
     private val shape = RectF()
     private val clip = Path()
     private val thinFill=Path()
@@ -72,7 +98,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         }
     }
     fun shrinkToEdge() {
-        if(showTarget==0f || compactMode)return
+        if(palette.keepFull || showTarget==0f || compactMode)return
         compactMode=true;presses=2;expandTarget=0f
         stretchTarget=0f;stretchUntil=0L;holdTarget=0f
         start()
@@ -141,13 +167,14 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         if(horizontalBar!=settings.horizontalBar){
             horizontalBar=settings.horizontalBar;cancelGesture();compactMode=false;expandTarget=1f;expanded=1f;shapeVelocity=0f;start()
         }
+        if(settings.keepFull && compactMode){compactMode=false;expandTarget=1f;removeCallbacks(compact);start()}
         horizontalAnchor=settings.landscapePositionX;horizontalVerticalAnchor=settings.landscapeY
         palette=settings;rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; materialTheme=settings.sliderTheme;heavyGlass=settings.glassStrength==1;liquidBlur=settings.liquidBlur && settings.blurRadiusDp>0;liquidMaterial.configure(settings);edgeGlow.configure(settings);backdropDirty=true;invalidate()
     }
     fun clearBackdrop() { frame = null; backgroundShader = null; rawShader=null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
     fun open(startCompact: Boolean = false) {
-        val useCompact=startCompact
+        val useCompact=startCompact && !palette.keepFull
         shown = .04f; expanded = if (useCompact) 0f else 1f; showTarget = 1f
         holdSqueeze=0f;holdTarget=0f;holdVelocity=0f
         shapeVelocity=0f; showVelocity=0f; removeCallbacks(compact)
@@ -213,8 +240,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun setPressCount(count: Int, direction: Int = 0) {
         if (dragging || showTarget == 0f) return
         presses = count.coerceAtLeast(1)
-        val enteringCompact=count>=2 && !compactMode
-        if (count >= 2) compactMode = true
+        val enteringCompact=count>=2 && !compactMode && !palette.keepFull
+        if (count >= 2 && !palette.keepFull) compactMode = true
         expandTarget = if (compactMode) 0f else 1f
         if(enteringCompact) {
             // Morph from the current spring position rather than reinitializing the view.
@@ -229,7 +256,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         start()
     }
     fun isAdjusting(): Boolean = dragging || abs(target-level) > .003f || abs(velocity) > .03f || abs(stretch-stretchTarget) > .025f
-    private val compact = Runnable { if (!dragging && showTarget > 0f) { compactMode=true; expandTarget = 0f; start() } }
+    private val compact = Runnable { if (!palette.keepFull && !dragging && showTarget > 0f) { compactMode=true; expandTarget = 0f; start() } }
     private fun scheduleCompact(delay: Long) { compactAt = SystemClock.uptimeMillis()+delay; removeCallbacks(compact); postDelayed(compact, delay) }
     private fun start() { if (!ticking) { ticking = true; last = 0L; postOnAnimation(step) } }
     private val step = object : Runnable {
@@ -344,6 +371,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         p.color=VolumePalette.alpha(palette.fillColor,(vis*255).toInt())
         c.drawPath(fillPath,p)
         if(expansion>.35f)liquid.particles(c,shape,progress,motionStyle,vis*expansion)
+        if(expansion>.72f)drawPercentage(c,fillPath,shape.centerX(),shape.top+dp(22f),(opacity*((expansion-.72f)/.28f).coerceIn(0f,1f)).toInt())
         c.restoreToCount(saved)
         GlassMaterial.edge(c,p,shape,radius,materialTheme,(vis*255*expansion).toInt(),d)
         edgeGlow.rim(c,shape,radius,false,vis,expansion,progress,glowPulse)
@@ -419,6 +447,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             val e=c.save();c.clipOutPath(fill);speaker.draw(c,ix,cy,iconScale,level,light,audioGlyph);c.restoreToCount(e)
             val f=c.save();c.clipPath(fill);speaker.draw(c,ix,cy,iconScale,level,dark,audioGlyph);c.restoreToCount(f)
         }
+        if(expansion>.72f)drawPercentage(c,fill,shape.right-dp(25f),cy,(opacity*((expansion-.72f)/.28f).coerceIn(0f,1f)).toInt())
         c.restoreToCount(saved)
         GlassMaterial.edge(c,p,shape,radius,materialTheme,(opacity*expansion).toInt(),d)
         edgeGlow.rim(c,shape,radius,true,vis,expansion,progress,glowPulse);lastShape.set(shape)

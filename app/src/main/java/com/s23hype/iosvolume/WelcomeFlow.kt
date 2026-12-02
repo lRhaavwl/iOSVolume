@@ -45,7 +45,7 @@ internal class WelcomeFlow(private val activity:Activity){
     }
     fun reviewBeta(){beta(true)}
     private fun beta(review:Boolean){
-        page(0,"Public Beta","iOSVolume · 0.9.15\n${UiText.tr(activity,"Made by s23_hype")}",!review){box->
+        page(0,"Public Beta","iOSVolume · 0.9.16\n${UiText.tr(activity,"Made by s23_hype")}",!review){box->
             val tag=label("EARLY ACCESS",11f,0xffb8eaff.toInt(),true).apply{
                 letterSpacing=.12f
                 background=GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0x222db6de);setStroke(dp(1),0x5588dfff)}

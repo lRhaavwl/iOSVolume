@@ -1,4 +1,4 @@
-# iOSVolume — 0.9.15 Public Beta
+# iOSVolume — 0.9.16 Public Beta
 
 Experimental Samsung SystemUI LSPosed module by [s23_hype](https://t.me/s23_hype).
 
@@ -37,3 +37,5 @@ Settings and onboarding translations: English, Russian and Arabic. Android 15 (A
 Remote playback capsules: supported Samsung dynamic media rows (including Spotify Connect when exposed as a dynamic stream) use the OEM store for volume adjustments. Fixed-volume routes, unsupported firmware and native expanded remote panels retain Samsung behavior.
 
 0.9.15: validate the committed window position, bound recovery from OEM window displacement, avoid stretching a capsule-sized capture across the mixer, and retry delayed remote volume state/store initialization. Device validation remains required.
+
+0.9.16: optional always-full capsule, percentage in the full capsule, local touch-volume step haptics (respects Android feedback settings), 3/5-second HUD duration options with longer mixer idle time, battery-friendly 33 ms glass capture pacing, and Crystal/Aurora/Minimal appearance presets. Existing settings remain compatible; new options default off. Actual display refresh and power savings depend on device and firmware.

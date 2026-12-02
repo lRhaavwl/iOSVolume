@@ -4,6 +4,19 @@ import android.app.LocaleManager
 import android.os.LocaleList
 internal object UiText {
     private val words=mapOf(
+        "One-tap presets" to ("Готовые стили" to "أنماط جاهزة"),
+        "Crystal" to ("Кристалл" to "كريستال"),
+        "Aurora glass" to ("Сияющее стекло" to "زجاج الشفق"),
+        "Minimal glass" to ("Минимализм" to "زجاج بسيط"),
+        "Always full capsule" to ("Всегда полная капсула" to "كبسولة كاملة دائماً"),
+        "Volume percentage" to ("Процент громкости" to "نسبة الصوت"),
+        "Volume step haptics" to ("Вибрация при изменении громкости" to "اهتزاز عند تغيير الصوت"),
+        "Battery-friendly glass" to ("Энергосберегающее стекло" to "زجاج موفر للطاقة"),
+        "Reduces backdrop sampling, not display refresh." to ("Снижает частоту захвата фона, а не экрана." to "يقلل تحديث خلفية الزجاج دون تغيير تحديث الشاشة."),
+        "Panel visibility time" to ("Время показа панели" to "مدة ظهور اللوحة"),
+        "Default" to ("По умолчанию" to "افتراضي"),
+        "3 seconds" to ("3 секунды" to "3 ثوانٍ"),
+        "5 seconds" to ("5 секунд" to "5 ثوانٍ"),
         "Overview" to ("Обзор" to "نظرة عامة"),
         "Appearance" to ("Внешний вид" to "المظهر"),
         "Colors & lighting" to ("Цвета и подсветка" to "الألوان والإضاءة"),

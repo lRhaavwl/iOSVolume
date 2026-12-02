@@ -53,6 +53,11 @@ class MainActivity : Activity() {
     private lateinit var showModes:Switch
     private lateinit var mediaDuringCalls:Switch
     private lateinit var lockscreenBar:Switch
+    private lateinit var keepFull:Switch
+    private lateinit var showPercent:Switch
+    private lateinit var stepHaptics:Switch
+    private lateinit var batteryGlass:Switch
+    private lateinit var hudDuration:GlassChoice
     private lateinit var body: LinearLayout
     private lateinit var screenScroll:ScrollView
     private lateinit var menu:LinearLayout
@@ -101,7 +106,7 @@ class MainActivity : Activity() {
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color))
         atmosphere.setMaterial(theme.toFloat(),blurSupported)
         glassViews.forEach{it.invalidate()}
-        listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,landscapeSide,startup,barStyle,motion,glowChoice).forEach{it.material=theme.toFloat()}
+        listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,landscapeSide,startup,barStyle,motion,glowChoice,hudDuration).forEach{it.material=theme.toFloat()}
     }
     private fun animateTheme(target:Float){
         themeAnimator?.cancel()
@@ -142,7 +147,15 @@ class MainActivity : Activity() {
         glowSlider.isEnabled=settings.glowStyle!=0
         glowSlider.alpha=if(settings.glowStyle!=0)1f else .45f
         glowLabel.text="${tr("Glow intensity")} · ${settings.glowIntensity}%"
-        startup.select(if(settings.thinFirst)0 else 1,animate)
+        startup.select(if(settings.thinFirst && !settings.keepFull)0 else 1,animate)
+        startup.isEnabled=!settings.keepFull
+        startup.alpha=if(settings.keepFull).45f else 1f
+        for(i in 0 until startup.childCount)startup.getChildAt(i).isEnabled=!settings.keepFull
+        keepFull.isChecked=settings.keepFull
+        showPercent.isChecked=settings.showPercent
+        stepHaptics.isChecked=settings.stepHaptics
+        batteryGlass.isChecked=settings.batteryGlass
+        hudDuration.select(settings.hudDuration,animate)
         barStyle.select(if(settings.horizontalBar)1 else 0,animate)
         motion.select(settings.motion,animate)
         val y=if(special)settings.landscapeY else settings.height
@@ -162,7 +175,7 @@ class MainActivity : Activity() {
         chooseApps.isEnabled=settings.appVolume
         chooseApps.alpha=if(settings.appVolume)1f else .45f
         chooseApps.text="${tr("Choose apps")} · ${settings.appPackages.size}"
-        preview.applySettings(settings,animate)
+        preview.applySettings(settings.copy(thinFirst=settings.thinFirst && !settings.keepFull),animate)
         opticsPreview.applySettings(settings.copy(thinFirst=false),animate)
         updating=false
     }
@@ -350,7 +363,7 @@ class MainActivity : Activity() {
         val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(12),dp(12),dp(12),dp(17));background=shape(0xff151b27.toInt(),28,0xff2a3547.toInt())}
         header.addView(DepthEmblem(this,0),LinearLayout.LayoutParams(-1,dp(108)))
         header.addView(text("Make it yours",29f,Color.WHITE,true).apply{gravity=Gravity.CENTER;letterSpacing=-.035f})
-        header.addView(text("${tr("Public Beta")} 0.9.15  ·  s23_hype",12f,0xffa4b3cc.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
+        header.addView(text("${tr("Public Beta")} 0.9.16  ·  s23_hype",12f,0xffa4b3cc.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
         body.addView(header,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         hero=header
         menu=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -372,6 +385,10 @@ class MainActivity : Activity() {
         volumeAppearance.addView(text("Liquid Glass intensity",13f,0xffc7d1df.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14)})
         strengthChoice=GlassChoice(this,listOf("Soft","Heavy")){update(settings.copy(glassStrength=it))}
         volumeAppearance.addView(strengthChoice,LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
+        val presets=section("One-tap presets")
+        presets.addView(action("Crystal"){update(settings.copy(volumeTheme=2,matchMixer=true,glassStrength=1,refractionPercent=140,liquidBlur=false,safeGlass=false,glowStyle=0,fillColor=0xfffafaf8.toInt(),iconColor=0,cyan=false,glassTint=0,customGlow=0,reflectionPercent=115,rimPercent=110,depthPercent=100,tintPercent=100))},LinearLayout.LayoutParams(-1,dp(46)))
+        presets.addView(action("Aurora glass"){update(settings.copy(volumeTheme=2,matchMixer=true,glassStrength=1,refractionPercent=125,liquidBlur=false,safeGlass=false,glowStyle=2,glowIntensity=85,fillColor=0xffe6f4ff.toInt(),iconColor=0,cyan=false,glassTint=0xff344a84.toInt(),customGlow=0,reflectionPercent=120,rimPercent=130,depthPercent=100,tintPercent=65))},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
+        presets.addView(action("Minimal glass"){update(settings.copy(volumeTheme=2,matchMixer=true,glassStrength=0,refractionPercent=75,liquidBlur=false,safeGlass=false,glowStyle=0,fillColor=0xfffafaf8.toInt(),iconColor=0,cyan=false,glassTint=0,customGlow=0,reflectionPercent=70,rimPercent=65,depthPercent=80,tintPercent=70))},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         val optics=section("Glass & blur customization")
         opticsPreview=PositionPreview(this,false){}
         optics.addView(opticsPreview,LinearLayout.LayoutParams(-1,dp(176)))
@@ -460,6 +477,15 @@ class MainActivity : Activity() {
         behavior.addView(text("Stacked glass is landscape only. Both styles support the thin edge rail. Swipe right to raise volume in stacked glass.",12f,0xffaab7ca.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
         startup=GlassChoice(this,listOf("Thin first","Full first")){update(settings.copy(thinFirst=it==0))}
         behavior.addView(startup,LinearLayout.LayoutParams(-1,dp(45)))
+        keepFull=Switch(this).apply{text=tr("Always full capsule");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(keepFull=checked))}}
+        showPercent=Switch(this).apply{text=tr("Volume percentage");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showPercent=checked))}}
+        stepHaptics=Switch(this).apply{text=tr("Volume step haptics");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(stepHaptics=checked))}}
+        batteryGlass=Switch(this).apply{text=tr("Battery-friendly glass");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(batteryGlass=checked))}}
+        listOf(keepFull,showPercent,stepHaptics,batteryGlass).forEach{behavior.addView(it,LinearLayout.LayoutParams(-1,dp(52)))}
+        behavior.addView(text("Reduces backdrop sampling, not display refresh.",12f,0xffaab7ca.toInt()))
+        behavior.addView(text("Panel visibility time",13f,0xffc7d1df.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+        hudDuration=GlassChoice(this,listOf("Default","3 seconds","5 seconds")){update(settings.copy(hudDuration=it))}
+        behavior.addView(hudDuration,LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         cyan=Switch(this).apply{
             text=tr("Cyan icons (all volume controls)");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(cyan=checked))}
         }
@@ -492,14 +518,14 @@ class MainActivity : Activity() {
         apps.addView(chooseApps,LinearLayout.LayoutParams(-1,dp(44)))
         val about=section("About")
         about.addView(action("Language"){UiText.choose(this)},LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(8)})
-        about.addView(text("0.9.15 · ${tr("Public Beta")}",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        about.addView(text("0.9.16 · ${tr("Public Beta")}",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
         about.addView(action("Public Beta information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.reviewBeta()},LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
         about.addView(action("Telegram · @s23_hype"){WelcomeFlow.openChannel(this)},LinearLayout.LayoutParams(-1,dp(46)))
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         about.addView(action("Open source licenses"){showLicenses()},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         footer=text("Made by s23_hype",11f,0xffaab7ca.toInt()).apply{gravity=Gravity.CENTER}
         body.addView(footer,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(20)})
-        pageGroups[1]=mutableListOf(appearance,volumeAppearance,optics)
+        pageGroups[1]=mutableListOf(appearance,volumeAppearance,presets,optics)
         pageGroups[2]=mutableListOf(colors,lighting)
         pageGroups[3]=mutableListOf(position,behavior,animations)
         pageGroups[4]=mutableListOf(visibility,apps)
@@ -509,7 +535,7 @@ class MainActivity : Activity() {
         behavior.removeView(mediaDuringCalls);visibility.addView(mediaDuringCalls,LinearLayout.LayoutParams(-1,dp(52)))
         behavior.removeView(callHint);visibility.addView(callHint,LinearLayout.LayoutParams(-1,-2))
         onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(currentPage!=0)showPage(0,true)else finish()}
-        for(choice in listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,landscapeSide,startup,barStyle,motion,glowChoice)){
+        for(choice in listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,landscapeSide,startup,barStyle,motion,glowChoice,hudDuration)){
             choice.source={atmosphere.sourceFor(choice)};glassViews.add(choice)
         }
         val visibleGlass=Rect()

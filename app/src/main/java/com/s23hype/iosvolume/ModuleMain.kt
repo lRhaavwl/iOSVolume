@@ -353,13 +353,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var captureCost=8f
     private var statSince=0L
     private var statFrames=0
-    private fun captureInterval():Long = if(requestedRefresh>=110f) 8L else 16L
+    private fun captureInterval():Long = if(settings.batteryGlass) 33L else if(requestedRefresh>=110f) 8L else 16L
     private fun recordBackdrop() {
         val now=SystemClock.uptimeMillis()
         val cost=(now-lastCaptureStart).coerceAtLeast(1L).toFloat()
         captureCost=captureCost*.85f+cost*.15f
         // Budget against the display period, not a 40 FPS target.
-        val budget=if(requestedRefresh>=110f)9f else 16f
+        val budget=if(settings.batteryGlass)33f else if(requestedRefresh>=110f)9f else 16f
         if(captureCost>budget*1.5f)captureScale=(captureScale-.045f).coerceAtLeast(.35f)
         else if(captureCost<budget*.85f)captureScale=(captureScale+.012f).coerceAtMost(.90f)
         if(statSince==0L)statSince=now
@@ -533,6 +533,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 if (installed && installedLocked && !settings.lockscreenBar){dialog.dismiss();return@post}
                 if (installed) {
                     capsule?.setStyle(settings)
+                    if(mixer!=null && !mixerClosing)touchMixerTimeout() else if(ownDismissAfterMixer)refreshPostMixerDismiss()
                     if(installedLocked)decor?.let{syncLockSide(it)}
                     if(stableSurface && moved)layoutCapsule()
                     mixer?.setMotion(settings.motion)
@@ -735,7 +736,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(ownDismissAfterMixer && mixer==null && !closed && !closing) {
             main.removeCallbacks(postMixerDismiss)
             if(capsule?.touchInProgress()==true)return
-            val delay=if(capsule?.isCompact()==true)1500L else 1800L
+            val delay=when(settings.hudDuration){1->3000L;2->5000L;else->if(capsule?.isCompact()==true)1500L else 1800L}
             main.postDelayed(postMixerDismiss,delay)
         }
     }
@@ -817,8 +818,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     fun keepMixerOpen(): Boolean = !closed && !closing &&
         (if(mixer!=null) mixerAllowed() && SystemClock.uptimeMillis()<mixerDeadline else ownDismissAfterMixer && mediaOnly())
     private fun touchMixerTimeout() {
-        mixerDeadline=SystemClock.uptimeMillis()+8000L
-        main.removeCallbacks(mixerTimeout); main.postDelayed(mixerTimeout,8000L)
+        val duration=when(settings.hudDuration){1->12000L;2->20000L;else->8000L}
+        mixerDeadline=SystemClock.uptimeMillis()+duration
+        main.removeCallbacks(mixerTimeout); main.postDelayed(mixerTimeout,duration)
     }
     private fun resetCapture() {
         serial++; pending=false; hasBackdrop=false; misses=0
@@ -1145,8 +1147,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if (lastObserved != level) {
             try {
                 // Leave ringer/DND policy enforcement to AudioManager; never request another stock UI.
+                val before=lastObserved
                 audio.setStreamVolume(activeAudioStream, level, 0)
                 lastObserved=audio.getStreamVolume(activeAudioStream)
+                if(before>=0 && before!=lastObserved)capsule?.volumeStepHaptic()
                 capsule?.syncActualVolume(lastObserved.toFloat()/maxVolume)
             }catch(e:Exception){
                 Log.w("iOSVolume","Volume adjustment denied by system policy",e)
