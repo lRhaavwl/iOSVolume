@@ -227,7 +227,7 @@ internal class GlassMixerView(
     fun setAppSettings(settings:VolumeSettings){
         palette=settings;configureOptics(settings);appPage.setPalette(settings)
         capsuleTheme=settings.sliderTheme;materialTheme=settings.resolvedMixerTheme;heavyGlass=settings.glassStrength==1;showSystemVolume=settings.showSystemVolume;showSoundModes=settings.showSoundModes;allowMediaDuringCalls=settings.mediaDuringCalls;appEnabled=settings.appVolume && settings.showMixerTabs;appPage.configure(appEnabled,settings.appPackages,settings.motion,settings.resolvedMixerTheme)
-        if(!appEnabled && appsOpen)switchPage(false)
+        if(!appEnabled){tabPressed=false;if(appsOpen)switchPage(false)}
         if(active>=0 && !visibleStream(active)){active=-1;lastWritten=-1;lastTouchFraction=Float.NaN}
         refreshLevels(true);updateDescription()
         if(!showSoundModes){modePress=-1;modeDragging=false}
@@ -715,13 +715,19 @@ internal class GlassMixerView(
         val localX=(e.x-transformPivotX)/transformScale.coerceAtLeast(.01f)+transformPivotX-animationOffset
         val localY=(e.y-transformPivotY)/transformScale.coerceAtLeast(.01f)+transformPivotY
         if(e.actionMasked==MotionEvent.ACTION_DOWN && !box.contains(localX,localY)){close();return}
-        if(e.actionMasked==MotionEvent.ACTION_DOWN)tabPressed=appEnabled && tabs.contains(e.x,e.y)
+        if(e.actionMasked==MotionEvent.ACTION_DOWN)tabPressed=appEnabled && tabs.contains(localX,localY)
         if(tabPressed){
-            if(e.actionMasked==MotionEvent.ACTION_UP){tabPressed=false;if(tabs.contains(e.x,e.y))switchPage(e.x>tabs.centerX())}
+            if(e.actionMasked==MotionEvent.ACTION_UP){tabPressed=false;if(appEnabled && tabs.contains(localX,localY))switchPage(localX>tabs.centerX())}
             else if(e.actionMasked==MotionEvent.ACTION_CANCEL)tabPressed=false
             return
         }
-        if(appsOpen){appPage.touch(e);return}
+        if(appsOpen){
+            if(pageBlend<.95f)return
+            val local=MotionEvent.obtain(e)
+            local.offsetLocation(localX-e.x,localY-e.y)
+            try{appPage.touch(local)}finally{local.recycle()}
+            return
+        }
         if(pageBlend>.05f)return
         val x=localX
         val y=localY

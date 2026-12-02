@@ -125,7 +125,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val half=(titlePaint.measureText(volumeTitle)*.5f+dp(5f)).coerceAtMost(width*.5f)
         val x=shape.centerX().coerceIn(half,width-half)
         val h=dp(18f)
-        val y=if(shape.top>=h+dp(4f))shape.top-h-dp(4f) else (shape.bottom+dp(4f)).coerceIn(0f,(height-h).coerceAtLeast(0f))
+        val gap=dp(4f)
+        val y=when{
+            shape.top>=h+gap->shape.top-h-gap
+            shape.bottom+gap+h<=height->shape.bottom+gap
+            else->return // do not draw a label on top of a slider when space is constrained
+        }
         titlePaint.color=Color.argb((alpha*.26f).toInt(),0,0,0)
         c.drawRoundRect(x-half,y,x+half,y+h,dp(6f),dp(6f),titlePaint)
         titlePaint.color=Color.argb(alpha,248,248,248)
@@ -154,7 +159,9 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var holdTarget=0f
     private var holdVelocity=0f
     private val openAfterHaptic=Runnable {
-        if(isShown) { holdTarget=0f;start();onLongPress?.invoke() }
+        holdTarget=0f
+        if(isShown && showTarget>0f){start();onLongPress?.invoke()}
+        if(!longFired)onAdjustmentFinished?.invoke()
     }
     private val longPress=Runnable {
         if(dragging && !hasDragged && isShown && onLongPress!=null) {
@@ -212,7 +219,10 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         if(horizontalBar!=settings.horizontalBar){
             horizontalBar=settings.horizontalBar;cancelGesture();compactMode=false;expandTarget=1f;expanded=1f;shapeVelocity=0f;start()
         }
-        if(settings.keepFull && compactMode){compactMode=false;expandTarget=1f;removeCallbacks(compact);start()}
+        if(settings.keepFull && compactMode){compactMode=false;expandTarget=1f;removeCallbacks(compact);removeCallbacks(expandThin);start()}
+        if(palette.holdExpand && !settings.holdExpand && compactTouch && dragging){
+            removeCallbacks(expandThin);compactMode=false;expandTarget=1f;titleVisible=true;start()
+        }
         horizontalAnchor=settings.landscapePositionX;horizontalVerticalAnchor=settings.landscapeY
         palette=settings;rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; materialTheme=settings.sliderTheme;heavyGlass=settings.glassStrength==1;liquidBlur=settings.liquidBlur && settings.blurRadiusDp>0;liquidMaterial.configure(settings);edgeGlow.configure(settings);backdropDirty=true;invalidate()
     }
@@ -275,7 +285,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         else setVolume(actual)
     }
     fun setVolume(v: Float) {
-        if (dragging || abs(v-target) < .001f) return
+        if (dragging || showTarget==0f || abs(v-target) < .001f) return
         val next = v.coerceIn(0f,1f)
         val delta = next - target
         target = next; showTarget = 1f
@@ -563,11 +573,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             }
             MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress);removeCallbacks(expandThin)
-                if(compactTouch && !hasDragged && e.actionMasked==MotionEvent.ACTION_UP){compactMode=false;expandTarget=1f;titleVisible=true;start()}
+                if(compactTouch && !hasDragged && e.actionMasked==MotionEvent.ACTION_UP && !palette.holdExpand){compactMode=false;expandTarget=1f;titleVisible=true;start()}
                 compactTouch=false
                 if(longFired) {
                     longFired=false
-                    if(e.actionMasked==MotionEvent.ACTION_CANCEL){removeCallbacks(openAfterHaptic);holdTarget=0f;start();onAdjustmentFinished?.invoke()}
+                    if(e.actionMasked==MotionEvent.ACTION_CANCEL){removeCallbacks(openAfterHaptic);holdTarget=0f;start()}
+                    onAdjustmentFinished?.invoke()
                     return true
                 }
                 if(dragging) {

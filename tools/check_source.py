@@ -36,3 +36,13 @@ for option in options:
     assert option in renderer, option
 assert 'expansion<.20f || !liquidMaterial.draw' not in renderer
 print('PASS: optional HUD refinements default off and are wired; compact glass cutoff remains removed')
+
+# Guard source-level regressions in the HUD interaction and material paths.
+capsule = (src / 'CapsuleView.kt').read_text()
+module = (src / 'ModuleMain.kt').read_text()
+mixer = (src / 'GlassMixerView.kt').read_text()
+assert 'if(!longFired)onAdjustmentFinished?.invoke()' in capsule
+assert 'else capsule?.syncActualVolume(lastObserved.toFloat()/maxVolume)' in module
+assert 'if(pageBlend<.95f)return' in mixer
+assert 'compactLight' in (src / 'VolumeOptics.kt').read_text()
+print('PASS: gesture recovery, volume readback, page input and rail optical guards present')

@@ -74,7 +74,7 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
         visible=on
         if(on){refresh(true);start()} else {generation++;pending=false;drag?.let{it.stretchTarget=0f;it.stretchUntil=0L};drag=null;downButton=0}
     }
-    fun dispose(){disposed=true;visible=false;drag=null;generation++;host.removeCallbacks(step);ui.removeCallbacks(step)}
+    fun dispose(){disposed=true;visible=false;drag=null;generation++;host.removeCallbacks(step);ui.removeCallbacks(step);running=false;rows=emptyList()}
     private fun read(uid:Int):Int?=runCatching{(getter?.invoke(audio,uid) as? Int)?.takeIf{it in 0..100}}.getOrNull()
     fun refresh(force:Boolean=false){
         val now=SystemClock.uptimeMillis()
@@ -146,13 +146,19 @@ internal class AppVolumePage(private val host:View,private val audio:AudioManage
         if(row.lastSent==value)return
         row.lastSent=value
         val uid=row.item.uid
-        generation++;pending=false
+        val writeToken=++generation;pending=false
         worker.post {
             val ok=runCatching{checkNotNull(setter).invoke(audio,uid,value);true}.getOrDefault(false)
-            if(!ok){
-                val actual=read(uid)
+            // Confirm the applied gain even if the vendor setter returns normally.
+            // A newer drag write supersedes this result.
+            val actual=read(uid)
+            if(!ok || (actual!=null && actual!=value)){
                 ui.post{
-                    if(!disposed && row in rows && row.lastSent==value){status="Volume change rejected";val restored=actual ?: (row.level*100f).roundToInt().coerceIn(0,100);row.target=restored/100f;row.lastSent=restored;start();host.invalidate()}
+                    if(!disposed && writeToken==generation && row in rows && row.lastSent==value){
+                        status="Volume change rejected"
+                        val restored=actual ?: (row.level*100f).roundToInt().coerceIn(0,100)
+                        row.target=restored/100f;row.lastSent=restored;start();host.invalidate()
+                    }
                 }
             }
         }

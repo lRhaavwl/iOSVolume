@@ -310,6 +310,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         lastObserved=-1;routeAt=0L;remoteRequested=-1;remoteRequestedAt=0L
         routeIcon=VolumeRoute.defaultIcon(stream)
         capsule?.cancelGesture()
+        if(committed && mixer==null){ownDismissAfterMixer=true;refreshPostMixerDismiss()}
         capsule?.setAudioGlyph(routeIcon,VolumeRoute.isCall(stream))
         if(VolumeRoute.mixerPrimary(stream)){
             mixer?.setPrimaryStream(stream);mixer?.setAudioGlyph(routeIcon)
@@ -535,7 +536,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar,portraitLandscape=settings.portraitLandscape)else landscapeSettings(next)
                 val applied=if(mixer!=null) sessionStyle.copy(right=settings.right,height=settings.height,landscapeX=settings.landscapeX,landscapeY=settings.landscapeY) else sessionStyle
                 val moved = applied.right != settings.right || applied.height != settings.height || applied.landscapePositionX!=settings.landscapePositionX || applied.landscapeY!=settings.landscapeY
-                val materialChanged=applied.sliderTheme!=settings.sliderTheme || applied.resolvedMixerTheme!=settings.resolvedMixerTheme || applied.liquidBlur!=settings.liquidBlur || applied.blurRadiusDp!=settings.blurRadiusDp || applied.refractionPercent!=settings.refractionPercent || applied.safeGlass!=settings.safeGlass
+                val materialChanged=applied.sliderTheme!=settings.sliderTheme || applied.resolvedMixerTheme!=settings.resolvedMixerTheme || applied.liquidBlur!=settings.liquidBlur || applied.blurRadiusDp!=settings.blurRadiusDp || applied.refractionPercent!=settings.refractionPercent || applied.safeGlass!=settings.safeGlass || applied.bodyRefraction!=settings.bodyRefraction
                 settings = applied;settingsLoaded=true
                 if (installed && installedLocked && !settings.lockscreenBar){dialog.dismiss();return@post}
                 if (installed) {
@@ -1177,11 +1178,12 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(VolumeRoute.isRemote(activeAudioStream)){
             val row=remoteRow(activeAudioStream) ?: return
             val now=SystemClock.uptimeMillis()
-            if(remoteRequested==level && now-remoteRequestedAt<450L)return
-            if(row.level==level && remoteRequested<0)return
+            if(remoteRequested==level && now-remoteRequestedAt<450L){capsule?.syncActualVolume(level.toFloat()/row.max);return}
+            if(row.level==level && remoteRequested<0){capsule?.syncActualVolume(row.level.toFloat()/row.max);return}
             // Use the OEM store, never pass dynamic stream IDs to AudioManager.
             remoteRequested=level;remoteRequestedAt=now
             if(remote()?.set(activeAudioStream,row,level)!=true){remoteRequested=-1;capsule?.syncActualVolume(row.level.toFloat()/row.max)}
+            else capsule?.syncActualVolume(level.toFloat()/row.max)
             return
         }
         if (lastObserved != level) {
@@ -1197,7 +1199,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 lastObserved=runCatching{audio.getStreamVolume(activeAudioStream)}.getOrDefault(lastObserved.coerceIn(minVolume,maxVolume))
                 capsule?.syncActualVolume(lastObserved.toFloat()/maxVolume)
             }
-        }
+        }else capsule?.syncActualVolume(lastObserved.toFloat()/maxVolume)
     }
     private fun planned(forceCapsule:Boolean=false): Rect {
         val bounds = safeBounds()
@@ -1269,7 +1271,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             val needsBlur=normalBlur || (optical && (appearance.liquidBlur || appearance.safeGlass))
             // Capture enough neighboring pixels for the blur and stronger lens distortion.
             val baseMargin=if(morphing)32f else 18f
-            val margin=px(maxOf(baseMargin,if(needsBlur)blurDp*2f else 0f,if(optical)18f*appearance.refractionPercent/100f else 0f))
+            val opticalMargin=if(optical)(if(appearance.bodyRefraction && !forMixer)30f else 18f)*appearance.refractionPercent/100f else 0f
+            val margin=px(maxOf(baseMargin,if(needsBlur)blurDp*2f else 0f,opticalMargin))
             r.inset(-margin, -margin); if (!r.intersect(bounds)) { retry(); return }
             val display = root.display?.displayId ?: 0
             pending = true; val id = ++serial
@@ -1374,7 +1377,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             main.removeCallbacks(postMixerDismiss);main.removeCallbacks(finishDismiss)
         }
         v.onAdjustmentFinished = {
-            pressCount=2;if(remoteRequested<0)v.syncActualVolume(volume());ownDismissAfterMixer=true;refreshPostMixerDismiss()
+            if(!closed && mixer==null && !closing){
+                pressCount=2
+                if(remoteRequested<0)v.syncActualVolume(volume())
+                ownDismissAfterMixer=true;refreshPostMixerDismiss()
+            }
         }
         oldAttrs = WindowManager.LayoutParams().apply { copyFrom(w.attributes) }
         oldBackground = root.background

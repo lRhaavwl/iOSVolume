@@ -89,7 +89,9 @@ internal class VolumeOptics(private val density:Float){
                 float2 uv=clamp(p/max(halfSize,float2(1.0)),float2(-1.0),float2(1.0));
                 float2 body=uv*(0.78+0.22*dot(uv,uv));
                 // One body sample, continuous from the center to the edges.
-                float2 coord=pos-normal*bendStrength*bend-body*bodyStrength;
+                float2 bodyLimit=max(halfSize*0.85,float2(1.0));
+                float2 bodyOffset=clamp(body*bodyStrength,-bodyLimit,bodyLimit);
+                float2 coord=pos-normal*bendStrength*bend-bodyOffset;
                 half4 col=image.eval(coord);
                 if(strength>0.5 && bend>0.12){
                     float2 split=normal*min(bendStrength*0.035,1.5)*bend;
@@ -110,7 +112,10 @@ internal class VolumeOptics(private val density:Float){
                     float lit=mix(0.54,0.78,strength)*rimGain*rim*(0.20+0.58*light)
                         +reflection*(bend*0.12*light+bevel*(0.025+0.13*grazing));
                     float dark=mix(0.92,1.20,strength)*depthGain*(bend*0.06+bevel*0.10)*shade;
-                    lit*=mix(1.0,0.26,darkRim);
+                    // Thin rails contain a much greater proportion of rim pixels.
+                    // Balance the light instead of brightening the whole material.
+                    float compactLight=mix(0.42,1.0,smoothstep(3.0*rimWidth,15.0*rimWidth,min(halfSize.x,halfSize.y)));
+                    lit*=mix(1.0,compactLight,hud)*mix(1.0,0.26,darkRim);
                     col.rgb+=half3(lit-dark*col.a);
                     col.a=clamp(max(col.a,half(lit+dark)),0.0,1.0);
                 }
