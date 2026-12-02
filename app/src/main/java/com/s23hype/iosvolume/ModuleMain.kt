@@ -489,6 +489,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var unsupportedSince=0L
     private var misplacedSince=0L
     private var lastPlacementRepair=0L
+    private var lockSide:Boolean?=null
+    private var lockRepairAt=0L
+    private var lockOffsetX:Int?=null
+    private var lockOffsetY:Int?=null
     private fun settleStock(){
         if(!stockOnly)Log.i("iOSVolume","Keeping stock panel: locked=${locked()}, stream=${panelStream()}, enabled=${settings.lockscreenBar}, elapsed=${SystemClock.uptimeMillis()-startedAt}ms")
         stockOnly=true;main.removeCallbacks(prepare);stopWatchingFirstDraw()
@@ -506,7 +510,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             if(waiting && (supported || stream<0 || waitingForLockState || (!hasUnsupportedPanelState() && !locked()))) {
                 main.removeCallbacks(prepare);main.post(prepare)
                 firstDrawRoot?.postInvalidateOnAnimation()
-                false
+                // A locked OEM window may need a real traversal before publishing
+                // its final position. Do not indefinitely block its native draw.
+                locked()
             } else {settleStock();true}
         }
     }
@@ -534,7 +540,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 if (installed) {
                     capsule?.setStyle(settings)
                     if(mixer!=null && !mixerClosing)touchMixerTimeout() else if(ownDismissAfterMixer)refreshPostMixerDismiss()
-                    if(installedLocked)decor?.let{syncLockSide(it)}
+                    if(installedLocked){lockSide=null;decor?.let{syncLockSide(it)}}
                     if(stableSurface && moved)layoutCapsule()
                     mixer?.setMotion(settings.motion)
                     mixer?.setAppSettings(settings)
@@ -575,7 +581,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private val hideStock = ViewTreeObserver.OnPreDrawListener {
         if (installed && !closed) {
             try {
-                suppressNative()
+                if(!installedLocked || entranceStarted || committed)suppressNative()
                 if(!nativeExit){
                     pinWindow()
                     // Native animations/attribute changes may move an already committed
@@ -632,11 +638,17 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                 val ready=if(installedLocked)lockWindowReady(root) else visibleWindow(root,target) && (exact || (entranceStarted && kotlin.math.abs(xy[0]-target.left)<=px(12f) && kotlin.math.abs(xy[1]-target.top)<=px(12f)))
                 if(!ready)root.postInvalidateOnAnimation()
                 else if(!entranceStarted){
-                    if(installedLocked)syncLockSide(root)
+                    if(installedLocked){
+                        syncLockSide(root)
+                        // Start the handoff only after the actual OEM window is usable.
+                        window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                        root.clipToOutline=false
+                        suppressNative()
+                    }
                     entranceStarted=true
                     capsule?.open(settings.thinFirst || subsequentKey)
                 }
-                ready
+                ready || installedLocked
             }
         }
     }
@@ -763,7 +775,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun applyPlacement(a:WindowManager.LayoutParams){
         if(installedLocked){
             // Keyguard policy owns gravity, offsets, insets and flags.
-            val size=planned(true);a.width=size.width();a.height=size.height();return
+            val size=planned(true);a.width=size.width();a.height=size.height()
+            lockOffsetX?.let{a.x=it};lockOffsetY?.let{a.y=it}
+            return
         }
         val bounds=screenBounds();val target=planned()
         a.gravity=Gravity.TOP or Gravity.LEFT
@@ -806,14 +820,36 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val bounds=screenBounds()
         val right=xy[0]+root.width/2>bounds.centerX()
         val v=capsule ?: return
-        v.setStyle(settings.copy(right=right))
+        if(lockSide!=right){lockSide=right;v.setStyle(settings.copy(right=right))}
+    }
+    private fun repairLockPosition(root:View,w:android.view.Window){
+        if(root.width<=0 || root.height<=0 || lockWindowReady(root))return
+        val now=SystemClock.uptimeMillis()
+        if(now-lockRepairAt<80L)return
+        val xy=IntArray(2);root.getLocationOnScreen(xy)
+        val screen=screenBounds()
+        if(root.width>screen.width() || root.height>screen.height())return
+        val dx=xy[0].coerceIn(screen.left,screen.right-root.width)-xy[0]
+        val dy=xy[1].coerceIn(screen.top,screen.bottom-root.height)-xy[1]
+        if(dx==0 && dy==0)return
+        val attrs=w.attributes
+        val gravity=Gravity.getAbsoluteGravity(attrs.gravity,root.layoutDirection)
+        val horizontal=gravity and Gravity.HORIZONTAL_GRAVITY_MASK
+        val vertical=gravity and Gravity.VERTICAL_GRAVITY_MASK
+        lockOffsetX=attrs.x+if(horizontal==Gravity.RIGHT)-dx else dx
+        lockOffsetY=attrs.y+if(vertical==Gravity.BOTTOM)-dy else dy
+        lockRepairAt=now
+        // Only correct a clipped native volume window. Never change its type,
+        // security flags, focus policy, insets, or keyguard visibility policy.
+        w.attributes=WindowManager.LayoutParams().apply{copyFrom(attrs);applyPlacement(this)}
+        root.requestLayout()
     }
     private fun supportedWindow():Boolean{
         val bounds=screenBounds()
         return bounds.width()>=px(245f) && bounds.height()>=px(250f)
     }
     private fun mixerAllowed() = VolumeRoute.supported(activeAudioStream) && !installedLocked && !locked() && supportedWindow()
-    fun ownsDismissAnimation():Boolean=installed && !closed && !nativeExit && !nativeExpansionRequested()
+    fun ownsDismissAnimation():Boolean=installed && (!installedLocked || committed) && !closed && !nativeExit && !nativeExpansionRequested()
     private fun nativeExpansionRequested():Boolean=!nativeExpanded && (dialog.field("panelView")?.field("panelState") ?: latestState).call("isExpanded")==true
     fun keepMixerOpen(): Boolean = !closed && !closing &&
         (if(mixer!=null) mixerAllowed() && SystemClock.uptimeMillis()<mixerDeadline else ownDismissAfterMixer && mediaOnly())
@@ -993,6 +1029,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(!closed && !committed){
             val xy=IntArray(2);decor?.getLocationOnScreen(xy)
             Log.w("iOSVolume","Window handoff failed: display=${screenBounds()}, planned=${planned()}, actual=${xy[0]},${xy[1]}, root=${decor?.width}x${decor?.height}, stream=${panelStream()}; restoring Samsung panel")
+            // Preserve the actual OEM window when the lock-screen handoff fails.
             close()
         }
     }
@@ -1007,9 +1044,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun panelStream():Int {
         val panel=dialog.field("panelView") ?: return -1
         val nativeState=panel.field("panelState") ?: if(nativeExpanded)dialog.call("getPanelState") else null
-        return (nativeState.call("getActiveStream") as? Int)?.takeIf{it>=0}
-            ?: (panel.field("activeStream") as? Int)?.takeIf{it>=0}
-            ?: (latestState.call("getActiveStream") as? Int)?.takeIf{it>=0} ?: -1
+        val stateStream=(nativeState.call("getActiveStream") as? Int)?.takeIf{it>=0}
+        val viewStream=(panel.field("activeStream") as? Int)?.takeIf{it>=0}
+        val observed=(latestState.call("getActiveStream") as? Int)?.takeIf{it>=0}
+        if(locked() && stateStream==null)return viewStream ?: observed ?: -1
+        return stateStream ?: viewStream ?: observed ?: -1
     }
     private fun hasUnsupportedPanelState():Boolean{
         val panel=dialog.field("panelView") ?: return false
@@ -1359,9 +1398,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         root.viewTreeObserver.addOnPreDrawListener(initialPosition)
         // Hide stock content before the first custom frame, not after its animation begins.
         // All original properties are saved above for the bounded readiness fallback.
-        w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        root.clipToOutline=false
-        suppressNative()
+        if(!installedLocked){
+            w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            root.clipToOutline=false
+            suppressNative()
+        }
         root.viewTreeObserver.addOnPreDrawListener(hideStock)
         w.attributes = WindowManager.LayoutParams().apply {
             copyFrom(w.attributes)
@@ -1378,8 +1419,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         root.animate().cancel()
         root.translationX=0f; root.translationY=0f; root.scaleX=1f; root.scaleY=1f
         root.alpha=1f
-        if (oldBlurRadius != null) w.setBackgroundBlurRadius(0)
-        main.postDelayed(readinessTimeout, if(installedLocked)1200L else 850L)
+        if (!installedLocked && oldBlurRadius != null) w.setBackgroundBlurRadius(0)
+        main.postDelayed(readinessTimeout, if(installedLocked)1000L else 850L)
         // The pre-draw gate starts the entrance only after the actual window reaches its chosen edge.
         root.postInvalidateOnAnimation()
         main.post(sampleVolume)
@@ -1448,6 +1489,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(installedLocked){
             val a=w.attributes;val size=planned(true)
             if(a.width!=size.width() || a.height!=size.height())w.attributes=WindowManager.LayoutParams().apply{copyFrom(a);applyPlacement(this)}
+            if(!committed)repairLockPosition(root,w)
+            // Samsung can animate the decor after onStart. The custom capsule
+            // owns the decor transform only during its verified handoff.
+            if(entranceStarted || committed){
+                root.translationX=0f;root.translationY=0f;root.scaleX=1f;root.scaleY=1f;root.alpha=1f
+                syncLockSide(root)
+            }
             return
         }
         if(stableSurface)layoutCapsule()
@@ -1543,7 +1591,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     fun close(fromStop:Boolean=false) {
         if (closed) return
-        val dismissCustom=!fromStop && (committed || entranceStarted) && dialog.isShowing
+        val dismissCustom=!fromStop && (committed || (entranceStarted && !installedLocked)) && dialog.isShowing
         // Never expose the restored native children in an active custom session.
         closed = true; pending = false; serial++; frameTiming.detach();main.removeCallbacks(captureTimeout);main.removeCallbacks(tick); main.removeCallbacks(readinessTimeout); main.removeCallbacks(prepare); main.removeCallbacks(sampleVolume)
         main.removeCallbacks(mixerTimeout); main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss);main.removeCallbacks(nativeExitTimeout)
