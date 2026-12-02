@@ -32,7 +32,7 @@ Optional native expanded-window hook: Samsung's separate VolumePanelExpandWindow
 
 Native expansion/dismissal lifecycle guard: stop custom window stabilization during OEM exit; cancel stale callbacks, avoid recursive dismissal in onStop. CI verifies the packaged APK signature and LSPosed metadata.
 
-Settings and onboarding translations: English, Russian and Arabic. Android 15 (API 35) minimum; Samsung SystemUI hook compatibility remains firmware-dependent. Keyguard state is authoritative for layout; screen sampling remains blocked while locked or when Samsung reports lock-screen state.
+Settings and onboarding translations: English, Russian, Arabic and Brazilian Portuguese. Android 15 (API 35) minimum; Samsung SystemUI hook compatibility remains firmware-dependent. Keyguard state is authoritative for layout; screen sampling remains blocked while locked or when Samsung reports lock-screen state.
 
 Remote playback capsules: supported Samsung dynamic media rows (including Spotify Connect when exposed as a dynamic stream) use the OEM store for volume adjustments. Fixed-volume routes, unsupported firmware and native expanded remote panels retain Samsung behavior.
 

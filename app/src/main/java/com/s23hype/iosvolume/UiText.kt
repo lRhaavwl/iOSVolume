@@ -153,15 +153,20 @@ internal object UiText {
         "• Appearance settings and selected app identifiers are stored on your device.\n\n• SystemUI samples the visible screen in memory for live blur and glass. The module does not save or upload captured frames.\n\n• Audio stream, output device and app playback information are used for volume controls. The module does not record microphone audio.\n\n• No analytics, account or remote data submission is added. Telegram is optional and opens externally. This acknowledgement controls the settings app, not LSPosed activation." to ("• Настройки внешнего вида и выбранные идентификаторы приложений хранятся на устройстве.\n\n• SystemUI использует изображение экрана в памяти для размытия и стекла. Кадры не сохраняются и не отправляются.\n\n• Для громкости используются аудиопоток, устройство вывода и сведения о воспроизведении. Микрофон не записывается.\n\n• Нет аналитики, аккаунта и отправки данных. Telegram необязателен. Согласие относится к приложению настроек, а не к активации LSPosed." to "• تُحفظ إعدادات المظهر ومعرّفات التطبيقات المحددة على جهازك.\n\n• تستخدم واجهة النظام صورة الشاشة في الذاكرة للتمويه والزجاج. لا تُحفظ الإطارات ولا تُرسل.\n\n• تُستخدم معلومات مسار الصوت وجهاز الإخراج وتشغيل التطبيقات للتحكم بالصوت. لا يتم تسجيل الميكروفون.\n\n• لا توجد تحليلات أو حسابات أو إرسال بيانات عن بُعد. تيليجرام اختياري. يخص هذا الإقرار تطبيق الإعدادات وليس تفعيل LSPosed.")
     )
     fun tr(c:Context,text:String):String{
-        val language=c.resources.configuration.locales[0].language
+        val locale=c.resources.configuration.locales[0]
+        if(localeTag(locale)==PORTUGUESE_BRAZIL_TAG) return uiTextPtBr[text] ?: text
+        val language=locale.language
         val pair=words[text] ?: return text
         return when(language){"ru"->pair.first;"ar"->pair.second;else->text}
     }
+    private fun localeTag(locale:java.util.Locale):String =
+        if(locale.language=="pt" && locale.country=="BR") PORTUGUESE_BRAZIL_TAG else locale.language
+
     fun choose(c:android.app.Activity){
         val manager=c.getSystemService(LocaleManager::class.java) ?: return
-        val tags=arrayOf("en","ru","ar")
-        val current=manager.applicationLocales[0]?.language ?: c.resources.configuration.locales[0].language
-        android.app.AlertDialog.Builder(c).setTitle(tr(c,"Choose language")).setSingleChoiceItems(arrayOf("English","Русский","العربية"),tags.indexOf(current).coerceAtLeast(0)){dialog,index->
+        val tags=arrayOf("en","ru","ar",PORTUGUESE_BRAZIL_TAG)
+        val current=localeTag(manager.applicationLocales[0] ?: c.resources.configuration.locales[0])
+        android.app.AlertDialog.Builder(c).setTitle(tr(c,"Choose language")).setSingleChoiceItems(arrayOf("English","Русский","العربية","Português (Brasil)"),tags.indexOf(current).coerceAtLeast(0)){dialog,index->
             dialog.dismiss()
             manager.applicationLocales=LocaleList.forLanguageTags(tags[index])
         }.setNegativeButton(tr(c,"Cancel"),null).show()
