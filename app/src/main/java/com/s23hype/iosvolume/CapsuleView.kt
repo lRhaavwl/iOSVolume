@@ -91,7 +91,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun touchInProgress():Boolean=dragging || longFired
     fun displayedLevel():Float=level.coerceIn(0f,1f)
     fun pulseAtLimit(){
-        if(!compactMode || dragging || showTarget==0f)return
+        if(dragging || showTarget==0f)return
         if(target>=.995f || target<=.005f){
             stretchTarget=if(target>=.995f)1f else -1f
             stretchUntil=SystemClock.uptimeMillis()+180L;start()
@@ -198,6 +198,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var compactAt = 0L
     private var downY = 0f
     private var downLevel = 0f
+    private var lastDragFraction=0f
     private var hasDragged = false
     init {
         isClickable = true; contentDescription = "Media volume"; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -281,8 +282,10 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     fun dispose() { cancelGesture(); ticking = false; removeCallbacks(step); removeCallbacks(compact); frame = null; backgroundShader = null;rawShader=null }
     fun syncActualVolume(v:Float){
         val actual=v.coerceIn(0f,1f)
-        if(dragging){target=actual;level=actual;velocity=0f;invalidate()}
-        else setVolume(actual)
+        if(dragging){
+            target=actual
+            start();invalidate()
+        }else setVolume(actual)
     }
     fun setVolume(v: Float) {
         if (dragging || showTarget==0f || abs(v-target) < .001f) return
@@ -325,19 +328,22 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             val now = System.nanoTime()
             val elapsed = if (last == 0L) 1f/120f else ((now-last)/1e9f).coerceIn(.001f,.10f)
             last = now
-            if (!dragging && SystemClock.uptimeMillis() >= stretchUntil) stretchTarget = 0f
+            if (SystemClock.uptimeMillis() >= stretchUntil) stretchTarget = 0f
             if (SystemClock.uptimeMillis() >= edgeUntil) edgePulseTarget = 0f
             val steps = ceil(elapsed * 120f).toInt().coerceIn(1,12)
             val dt = elapsed / steps
             repeat(steps) {
-                velocity += ((target-level)*610f - velocity*43f)*dt; level += velocity*dt
+                val fillK=if(palette.fluidMotion)300f else 410f
+                val fillD=if(palette.fluidMotion)29f else 35f
+                velocity += ((target-level)*fillK - velocity*fillD)*dt; level += velocity*dt
+                if(level<0f || level>1f){level=level.coerceIn(0f,1f);velocity=0f}
                 val stiffness=if(palette.fluidMotion){if(compactMode)470f else 390f}else if(compactMode)530f else 405f
                 val damping=if(palette.fluidMotion){if(compactMode)40f else 35f}else if(compactMode)39f else 34f
                 shapeVelocity += ((expandTarget-expanded)*stiffness - shapeVelocity*damping)*dt; expanded += shapeVelocity*dt
                 val revealK=if(showTarget==0f){if(horizontalBar && !palette.portraitLandscape && !compactMode)760f else 470f}else if(horizontalBar && !palette.portraitLandscape && !compactMode)490f else 365f
                 val revealD=if(showTarget==0f){if(horizontalBar && !palette.portraitLandscape && !compactMode)49f else 39f}else if(horizontalBar && !palette.portraitLandscape && !compactMode)37f else 32f
                 showVelocity += ((showTarget-shown)*revealK - showVelocity*revealD)*dt; shown += showVelocity*dt
-                stretchVelocity += ((stretchTarget-stretch)*330f - stretchVelocity*26f)*dt
+                stretchVelocity += ((stretchTarget-stretch)*(if(palette.fluidMotion)270f else 330f) - stretchVelocity*(if(palette.fluidMotion)22f else 26f))*dt
                 stretch += stretchVelocity*dt
                 edgeVelocity += ((edgePulseTarget-edgePulse)*820f-edgeVelocity*39f)*dt
                 edgePulse += edgeVelocity*dt
@@ -507,7 +513,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             val iconReveal=((expansion-.35f)/.65f).coerceIn(0f,1f)
             val ia=(opacity*iconReveal*iconReveal*(3f-2f*iconReveal)).toInt()
             val ix=if(palette.portraitLandscape)shape.left+shape.width()*.19f else shape.left+actualH*.54f
-            val iconScale=dp(.84f)*(actualH/dp(58f)).coerceIn(.4f,1f)
+            val iconScale=dp(.84f)*(actualH/dp(58f)).coerceIn(.4f,1f)*if(palette.portraitLandscape)expansion else 1f
             val light=VolumePalette.icon(palette,Color.argb(ia,242,242,245))
             val dark=VolumePalette.filledIcon(palette,ia)
             val e=c.save();c.clipOutPath(fill);speaker.draw(c,ix,actualY,iconScale,level,light,audioGlyph);c.restoreToCount(e)
@@ -548,7 +554,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                 dragging=true;compactTouch=wasCompact;presses=0;edgePulseTarget=0f;edgeUntil=0L
                 onExpandedByTouch?.invoke();removeCallbacks(compact)
                 if(!wasCompact || !palette.holdExpand){compactMode=false;expandTarget=1f;if(wasCompact)titleVisible=true}
-                hasDragged=false;downX=e.x;downY=e.y;downLevel=level;longFired=false
+                hasDragged=false;downX=e.x;downY=e.y;downLevel=target;lastDragFraction=target;longFired=false
                 removeCallbacks(longPress);removeCallbacks(openAfterHaptic);removeCallbacks(expandThin)
                 if(wasCompact){if(palette.holdExpand)postDelayed(expandThin,220L)} else postDelayed(longPress,430L)
                 start(); return true
@@ -557,16 +563,19 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                 if(dragging) {
                     if((if(horizontalBar)abs(e.x-downX) else abs(e.y-downY))>dp(6f) || (if(horizontalBar)abs(e.y-downY) else abs(e.x-downX))>dp(12f)) { hasDragged=true; removeCallbacks(longPress);removeCallbacks(expandThin);compactMode=false;expandTarget=1f;if(compactTouch)titleVisible=true }
                     if(hasDragged) {
-                        val raw=downLevel+if(horizontalBar)(e.x-downX)/dp(170f) else (downY-e.y)/dp(170f)
-                        val next=raw.coerceIn(0f,1f); val delta=next-target
-                        stretchTarget=when {
-                            raw>1f -> (1f-exp(-(raw-1f)*4f))
-                            raw<0f -> -(1f-exp(raw*4f))
-                            else -> (delta*5f).coerceIn(-.48f,.48f)
+                        val travel=dp(if(palette.compactSize)156f else 170f)
+                        val raw=downLevel+if(horizontalBar)(e.x-downX)/travel else (downY-e.y)/travel
+                        val next=raw.coerceIn(0f,1f)
+                        val delta=next-lastDragFraction;lastDragFraction=next
+                        when {
+                            raw>1f -> stretchTarget=(1f-exp(-(raw-1f)*4f))
+                            raw<0f -> stretchTarget=-(1f-exp(raw*4f))
+                            abs(delta)>.001f -> stretchTarget=sign(delta)*(.22f+abs(delta)*7f).coerceAtMost(.85f)
                         }
-                        target=next; level=target; velocity=0f
-                        liquid.advance(level,1f/60f)
-                        invalidate(); start(); adjust(target)
+                        if(abs(delta)>.001f || raw !in 0f..1f)stretchUntil=SystemClock.uptimeMillis()+110L
+                        // The setter/readback updates target; the display spring is
+                        // never assigned a new level directly by a touch event.
+                        adjust(next);start();invalidate()
                     }
                     return true
                 }

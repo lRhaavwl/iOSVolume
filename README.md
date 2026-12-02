@@ -1,4 +1,4 @@
-# iOSVolume — 0.9.21 Public Beta
+# iOSVolume — 0.9.22 Public Beta
 
 Experimental Samsung SystemUI LSPosed module by [s23_hype](https://t.me/s23_hype).
 
@@ -49,3 +49,5 @@ Remote playback capsules: supported Samsung dynamic media rows (including Spotif
 0.9.20: seven independently optional iOS refinements (compact dimensions, full-body refraction, fluid springs, hold-to-expand, expansion title, hardware press depth, dark rim) under Layout & motion, all off by default. Enable/disable all changes only those flags. The shared thin/full material path remains a bug fix, including when refinements are disabled. Classic horizontal and stacked styles remain selectable. Title placement uses the available space above or below the HUD. Real-device rendering and interaction testing required.
 
 0.9.21: stabilize long-press timeout recovery and strict optional hold behavior, quantized local/remote slider readback, route-change timeout restoration, app mixer transition input gating and gain readback, body refraction capture margin and thin-rail brightness compensation. Existing 47 preferences retained. Requires Samsung device validation.
+
+0.9.22: real-time touch and confirmed audio readback now use a continuous vsync spring rather than jumping the displayed level. More visible directional elastic motion, bounded spring return, fallback second-press detection on confirmed local volume changes, preserved raw landscape preference before installation, and preview consistency. Always Full continues to override shrinking. No settings migration. Device validation required.

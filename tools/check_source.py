@@ -46,3 +46,10 @@ assert 'else capsule?.syncActualVolume(lastObserved.toFloat()/maxVolume)' in mod
 assert 'if(pageBlend<.95f)return' in mixer
 assert 'compactLight' in (src / 'VolumeOptics.kt').read_text()
 print('PASS: gesture recovery, volume readback, page input and rail optical guards present')
+
+# Touch readback must not jump the visual spring; orientation must use the raw preference.
+assert 'target=actual;level=actual' not in capsule
+assert 'target=next; level=target; velocity=0f' not in capsule
+assert 'settings=landscapeSettings(sessionPreferences)' in module
+assert 'settings=landscapeSettings(settings)' not in module
+print('PASS: vsync touch readback and raw landscape preference guards present')

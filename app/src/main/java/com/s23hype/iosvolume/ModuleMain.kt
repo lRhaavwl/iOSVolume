@@ -483,9 +483,11 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     // Resolve the preference once per HUD from physical display geometry, not app orientation.
     private fun landscapeSettings(source:VolumeSettings):VolumeSettings {
         val bounds=screenBounds()
-        return source.copy(horizontalBar=source.horizontalBar && bounds.width()>bounds.height())
+        val landscape=bounds.width()>bounds.height()
+        return source.copy(horizontalBar=source.horizontalBar && landscape)
     }
-    private var settings = landscapeSettings(cachedSettings)
+    private var sessionPreferences=cachedSettings
+    private var settings = landscapeSettings(sessionPreferences)
     private var settingsLoaded=haveCachedSettings
     private var stockOnly=false
     private var unsupportedSince=0L
@@ -532,8 +534,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             haveCachedSettings=true
             main.post {
                 if (closed || nativeExit || id != settingsSerial) return@post
+                // Retain the raw selection independently of resolved portrait geometry.
+                sessionPreferences=next
                 // Geometry style is fixed for one transient HUD; the next key uses the new style.
-                val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar,portraitLandscape=settings.portraitLandscape)else landscapeSettings(next)
+                val sessionStyle=if(installed)next.copy(horizontalBar=settings.horizontalBar,portraitLandscape=settings.portraitLandscape)else landscapeSettings(sessionPreferences)
                 val applied=if(mixer!=null) sessionStyle.copy(right=settings.right,height=settings.height,landscapeX=settings.landscapeX,landscapeY=settings.landscapeY) else sessionStyle
                 val moved = applied.right != settings.right || applied.height != settings.height || applied.landscapePositionX!=settings.landscapePositionX || applied.landscapeY!=settings.landscapeY
                 val materialChanged=applied.sliderTheme!=settings.sliderTheme || applied.resolvedMixerTheme!=settings.resolvedMixerTheme || applied.liquidBlur!=settings.liquidBlur || applied.blurRadiusDp!=settings.blurRadiusDp || applied.refractionPercent!=settings.refractionPercent || applied.safeGlass!=settings.safeGlass || applied.bodyRefraction!=settings.bodyRefraction
@@ -1027,6 +1031,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var misses = 0
     private var installed = false
     private var committed = false
+    private var committedAt=0L
     private val readinessTimeout = Runnable {
         if(!closed && !committed){
             val xy=IntArray(2);decor?.getLocationOnScreen(xy)
@@ -1159,8 +1164,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     lastDirection = current.compareTo(previous)
                     val now=SystemClock.uptimeMillis()
                     lastKeyActivity=now
-                    if(committed && mixer==null && !VolumeRoute.isRemote(activeAudioStream) && now-startedAt>=220L &&
-                        lastNativeEvent==0L && controllerAt==0L && capsule?.touchInProgress()!=true) {
+                    if(committed && mixer==null && !VolumeRoute.isRemote(activeAudioStream) &&
+                        now-committedAt>=180L && capsule?.touchInProgress()!=true) {
+                        // A few OEM variants send the first key callback only.
+                        // A later confirmed step still advances the HUD to its thin state.
                         markSubsequentKey()
                     }
                     if(committed && mixer==null && mediaOnly()) { ownDismissAfterMixer=true;refreshPostMixerDismiss() }
@@ -1176,7 +1183,10 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         if(closed || closing || panelStream()!=activeAudioStream || lockTransition())return
         val level = (value.coerceIn(0f, 1f) * maxVolume + .5f).toInt().coerceIn(minVolume,maxVolume)
         if(VolumeRoute.isRemote(activeAudioStream)){
-            val row=remoteRow(activeAudioStream) ?: return
+            val row=remoteRow(activeAudioStream) ?: run{
+                if(lastObserved>=0 && maxVolume>0)capsule?.syncActualVolume(lastObserved.toFloat()/maxVolume)
+                return
+            }
             val now=SystemClock.uptimeMillis()
             if(remoteRequested==level && now-remoteRequestedAt<450L){capsule?.syncActualVolume(level.toFloat()/row.max);return}
             if(row.level==level && remoteRequested<0){capsule?.syncActualVolume(row.level.toFloat()/row.max);return}
@@ -1363,7 +1373,8 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         val initialVolume = volume()
         lastObserved = readLevel() ?: error("Volume state unavailable")
         // Use this session's validated preferences, not another window's cache.
-        settings=landscapeSettings(settings)
+        settings=landscapeSettings(sessionPreferences)
+        Log.i("iOSVolume","HUD layout: display=${screenBounds()}, selectedHorizontal=${sessionPreferences.horizontalBar}, classic=${sessionPreferences.portraitLandscape}, resolvedHorizontal=${settings.horizontalBar}, keepFull=${settings.keepFull}")
         val v = CapsuleView(dialog.context, initialVolume, ::adjust, { if(closing && dialog.isShowing)dialog.dismiss() else close() }, ::confirmFrame)
         v.setStyle(settings)
         v.setAudioGlyph(routeIcon,VolumeRoute.isCall(activeAudioStream))
@@ -1459,7 +1470,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             root.outlineProvider = null
             root.clipToOutline = false
             root.setPadding(0, 0, 0, 0)
-            committed = true
+            committed = true;committedAt=SystemClock.uptimeMillis()
             window?.let{frameTiming.attach(it,settingsWorker)}
             runCatching { root.viewTreeObserver.removeOnPreDrawListener(initialPosition) }
             v.markHandedOff()
