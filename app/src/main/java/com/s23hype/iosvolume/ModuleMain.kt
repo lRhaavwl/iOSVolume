@@ -268,8 +268,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun remoteRow(stream:Int):RemoteVolume.Row?{
         val bridge=remote() ?: return null
         val panel=dialog.field("panelView")
-        val state=panel.call("getPanelState") ?: panel.field("panelState") ?: dialog.call("getPanelState") ?: latestState
-        return bridge.row(state,stream)
+        // The OEM window and panel observers can publish the dynamic row on different frames.
+        return sequenceOf(panel.call("getPanelState"),panel.field("panelState"),dialog.call("getPanelState"),latestState)
+            .mapNotNull{bridge.row(it,stream)}.firstOrNull()
     }
     private fun routeSupported(stream:Int):Boolean=VolumeRoute.supported(stream) || (!nativeExpanded && VolumeRoute.isRemote(stream) && remoteRow(stream)!=null && remote()?.available()==true)
     private fun readLevel():Int?=if(VolumeRoute.isRemote(activeAudioStream))remoteRow(activeAudioStream)?.level else runCatching{audio.getStreamVolume(activeAudioStream)}.getOrNull()
@@ -295,7 +296,13 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private fun selectStream(stream:Int):Boolean {
         if(!routeSupported(stream))return false
         val row=if(VolumeRoute.isRemote(stream))remoteRow(stream) ?: return false else null
-        if(stream==activeAudioStream){if(row!=null){maxVolume=row.max;minVolume=row.min};return true}
+        if(stream==activeAudioStream){
+            if(row!=null){
+                if(maxVolume!=row.max || minVolume!=row.min){lastObserved=-1;remoteRequested=-1}
+                maxVolume=row.max;minVolume=row.min
+            }
+            return true
+        }
         val max=row?.max ?: runCatching { audio.getStreamMaxVolume(stream) }.getOrDefault(0)
         if(max<=0)return false
         val minimum=row?.min ?: runCatching {audio.getStreamMinVolume(stream)}.getOrDefault(if(VolumeRoute.isCall(stream))1 else 0)
@@ -329,7 +336,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     @Volatile private var installedLocked=false
     // Samsung may publish isLockscreen a frame later than keyguard.
     private fun lockTransition():Boolean=installed && !installedLocked && locked()
-    private fun prepareBudget():Long=if(nativeExpanded || (locked() && settings.lockscreenBar))700L else 320L
+    private fun prepareBudget():Long=if(nativeExpanded || (locked() && settings.lockscreenBar) || VolumeRoute.isRemote(panelStream()))700L else 320L
     private var oldAttrs: WindowManager.LayoutParams? = null
     private var oldBackground: android.graphics.drawable.Drawable? = null
     private data class NativeState(val alpha: Float, val visibility: Int)
@@ -479,6 +486,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     private var settings = landscapeSettings(cachedSettings)
     private var settingsLoaded=haveCachedSettings
     private var stockOnly=false
+    private var unsupportedSince=0L
+    private var misplacedSince=0L
+    private var lastPlacementRepair=0L
     private fun settleStock(){
         if(!stockOnly)Log.i("iOSVolume","Keeping stock panel: locked=${locked()}, stream=${panelStream()}, enabled=${settings.lockscreenBar}, elapsed=${SystemClock.uptimeMillis()-startedAt}ms")
         stockOnly=true;main.removeCallbacks(prepare);stopWatchingFirstDraw()
@@ -563,8 +573,39 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private val hideStock = ViewTreeObserver.OnPreDrawListener {
         if (installed && !closed) {
-            try { suppressNative(); if(!nativeExit)pinWindow() }
-            catch (e: Throwable) { Log.e("iOSVolume", "Window stabilization failed", e); main.post { close() } }
+            try {
+                suppressNative()
+                if(!nativeExit){
+                    pinWindow()
+                    // Native animations/attribute changes may move an already committed
+                    // HUD. Never draw the custom renderer at the wrong screen location.
+                    if(committed && !installedLocked && !restoringCapsule && !closing){
+                        val root=decor
+                        val target=planned()
+                        if(root!=null){
+                            val xy=IntArray(2);root.getLocationOnScreen(xy)
+                            val correct=visibleWindow(root,target) &&
+                                kotlin.math.abs(xy[0]-target.left)<=px(12f) &&
+                                kotlin.math.abs(xy[1]-target.top)<=px(12f)
+                            if(!correct){
+                                val now=SystemClock.uptimeMillis()
+                                if(misplacedSince==0L)misplacedSince=now
+                                if(now-misplacedSince>450L){
+                                    main.post{if(!closed)dialog.dismiss()}
+                                }else if(now-lastPlacementRepair>=64L){
+                                    lastPlacementRepair=now
+                                    root.clearAnimation()
+                                    window?.let{w->w.attributes=WindowManager.LayoutParams().apply{copyFrom(w.attributes);applyPlacement(this)}}
+                                    root.requestLayout()
+                                }
+                                root.postInvalidateOnAnimation()
+                                return@OnPreDrawListener false
+                            }
+                            misplacedSince=0L
+                        }
+                    }
+                }
+            }catch (e: Throwable) { Log.e("iOSVolume", "Window stabilization failed", e); main.post { close() } }
         }
         true
     }
@@ -725,6 +766,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         }
         val bounds=screenBounds();val target=planned()
         a.gravity=Gravity.TOP or Gravity.LEFT
+        a.horizontalMargin=0f;a.verticalMargin=0f
         a.x=target.left-bounds.left;a.y=target.top-bounds.top
         a.width=target.width();a.height=target.height()
         // Keep the HUD above the IME without stealing keyboard focus or resizing
@@ -738,7 +780,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
     }
     private fun placementMatches(a:WindowManager.LayoutParams,target:Rect,bounds:Rect):Boolean{
         val flags=WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        return a.gravity==(Gravity.TOP or Gravity.LEFT) && a.x==target.left-bounds.left &&
+        return a.gravity==(Gravity.TOP or Gravity.LEFT) && a.horizontalMargin==0f && a.verticalMargin==0f && a.x==target.left-bounds.left &&
             a.y==target.top-bounds.top && a.width==target.width() && a.height==target.height() &&
             a.flags and flags==flags && a.fitInsetsTypes==0 &&
             a.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST==WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING &&
@@ -804,7 +846,9 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
             // A capsule-sized capture cannot cover the expanded mixer. Let the
             // first mixer capture replace it; during the morph only reuse pixels
             // that actually exist in the previous crop.
-            lastGlassFrame?.let{view.setBackdrop(it,lastGlassCrop,lastGlassX,lastGlassY,lastBlurFrame)}
+            // A small capsule crop would stretch its edge pixels across the mixer.
+            // Wait for the first correctly sized mixer sample instead.
+            if(lastGlassCrop.contains(target))lastGlassFrame?.let{view.setBackdrop(it,lastGlassCrop,lastGlassX,lastGlassY,lastBlurFrame)}
             mixerOriginalFlags=window?.attributes?.flags
             touchMixerTimeout()
             main.removeCallbacks(postMixerDismiss); main.removeCallbacks(finishDismiss); ownDismissAfterMixer=false
@@ -1050,9 +1094,15 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
         try {
             val stream=panelStream()
             if(!selectStream(stream)){
-                if(committed && mixer==null && !routeSupported(stream) && stream>=0){dialog.dismiss()}
+                // Dynamic media rows can temporarily disappear during route changes.
+                // Keep the last confirmed level briefly; never send local AudioManager
+                // commands to a remote stream or dismiss on a single stale callback.
+                val now=SystemClock.uptimeMillis()
+                if(unsupportedSince==0L)unsupportedSince=now
+                if(committed && mixer==null && stream>=0 && now-unsupportedSince>=700L){dialog.dismiss()}
                 return
             }
+            unsupportedSince=0L
             val current = readLevel() ?: return
             if(VolumeRoute.isRemote(activeAudioStream) && remoteRequested>=0){
                 if(current==remoteRequested || SystemClock.uptimeMillis()-remoteRequestedAt>=450L){
@@ -1066,7 +1116,7 @@ private class VolumeSession(private val dialog: Dialog, private val burst: Volum
                     lastDirection = current.compareTo(previous)
                     val now=SystemClock.uptimeMillis()
                     lastKeyActivity=now
-                    if(committed && mixer==null && now-startedAt>=220L &&
+                    if(committed && mixer==null && !VolumeRoute.isRemote(activeAudioStream) && now-startedAt>=220L &&
                         lastNativeEvent==0L && controllerAt==0L && capsule?.touchInProgress()!=true) {
                         markSubsequentKey()
                     }

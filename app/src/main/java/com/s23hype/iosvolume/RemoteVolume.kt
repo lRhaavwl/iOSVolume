@@ -13,8 +13,16 @@ internal class RemoteVolume(private val panel:Any){
     data class Row(val min:Int,val max:Int,val level:Int)
     private data class Sender(val store:Any,val ctor:java.lang.reflect.Constructor<*>,val action:Any,
         val stream:Method,val progress:Method,val outside:Method,val build:Method,val send:Method)
-    private val sender:Sender? by lazy {
-        runCatching{
+    private var cachedSender:Sender?=null
+    private var lastResolveAt=-1000L
+    private fun sender():Sender? {
+        cachedSender?.let{return it}
+        val now=android.os.SystemClock.uptimeMillis()
+        if(now-lastResolveAt<100L)return null
+        lastResolveAt=now
+        // StoreInteractor may not be assigned during the first native callback.
+        if(panel.field("storeInteractor")==null)return null
+        val resolved=runCatching{
             val loader=panel.javaClass.classLoader
             val base="com.samsung.systemui.splugins.volume.VolumePanelAction"
             val action=Class.forName(base,false,loader)
@@ -28,6 +36,8 @@ internal class RemoteVolume(private val panel:Any){
                 builder.getMethod("progress",intType),builder.getMethod("isFromOutside",boolType),
                 builder.getMethod("build"),store.javaClass.getMethod("sendAction",action,boolType))
         }.onFailure{android.util.Log.w("iOSVolume","Remote volume action unavailable",it)}.getOrNull()
+        cachedSender=resolved
+        return resolved
     }
     fun row(state:Any?,stream:Int):Row?{
         if(!VolumeRoute.isRemote(stream))return null
@@ -40,10 +50,10 @@ internal class RemoteVolume(private val panel:Any){
         if(max !in 1..10000 || min !in 0..max || level !in min..max || min==max)return null
         return Row(min,max,level)
     }
-    fun available()=sender!=null
+    fun available()=sender()!=null
     fun set(stream:Int,row:Row,level:Int):Boolean{
         if(!VolumeRoute.isRemote(stream))return false
-        val s=sender ?: return false
+        val s=sender() ?: return false
         return runCatching{
             val builder=s.ctor.newInstance(s.action)
             s.stream.invoke(builder,stream)

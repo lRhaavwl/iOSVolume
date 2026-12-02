@@ -1,4 +1,4 @@
-# iOSVolume — 0.9.14 Public Beta
+# iOSVolume — 0.9.15 Public Beta
 
 Experimental Samsung SystemUI LSPosed module by [s23_hype](https://t.me/s23_hype).
 
@@ -35,3 +35,5 @@ Native expansion/dismissal lifecycle guard: stop custom window stabilization dur
 Settings and onboarding translations: English, Russian and Arabic. Android 15 (API 35) minimum; Samsung SystemUI hook compatibility remains firmware-dependent. Keyguard state is authoritative for layout; screen sampling remains blocked while locked or when Samsung reports lock-screen state.
 
 Remote playback capsules: supported Samsung dynamic media rows (including Spotify Connect when exposed as a dynamic stream) use the OEM store for volume adjustments. Fixed-volume routes, unsupported firmware and native expanded remote panels retain Samsung behavior.
+
+0.9.15: validate the committed window position, bound recovery from OEM window displacement, avoid stretching a capsule-sized capture across the mixer, and retry delayed remote volume state/store initialization. Device validation remains required.
