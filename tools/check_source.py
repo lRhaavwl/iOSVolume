@@ -25,3 +25,14 @@ for file in ['MainActivity.kt','WelcomeFlow.kt']:
     assert version in (src / file).read_text(), file
 assert version + ' Public Beta' in (root / 'README.md').read_text()
 print(f'PASS: {len(names)} settings fields, cursor order, read/write mappings and version {version}')
+
+# Optional HUD refinements must default off and be wired into both app UI and runtime.
+options = ['compactSize', 'bodyRefraction', 'fluidMotion', 'holdExpand', 'volumeTitle', 'pressDepth', 'darkRim']
+activity = (src / 'MainActivity.kt').read_text()
+renderer = ''.join((src / f).read_text() for f in ['CapsuleView.kt','GlassMaterial.kt','ClassicLandscapeGeometry.kt'])
+for option in options:
+    assert re.search(r'val '+option+r':Boolean=false', fields), option
+    assert 'settings.copy('+option+'=checked)' in activity, option
+    assert option in renderer, option
+assert 'expansion<.20f || !liquidMaterial.draw' not in renderer
+print('PASS: optional HUD refinements default off and are wired; compact glass cutoff remains removed')

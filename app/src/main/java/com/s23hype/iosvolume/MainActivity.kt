@@ -58,6 +58,13 @@ class MainActivity : Activity() {
     private lateinit var stepHaptics:Switch
     private lateinit var batteryGlass:Switch
     private lateinit var hudDuration:GlassChoice
+    private lateinit var compactSizeSwitch:Switch
+    private lateinit var bodyRefractionSwitch:Switch
+    private lateinit var fluidMotionSwitch:Switch
+    private lateinit var holdExpandSwitch:Switch
+    private lateinit var volumeTitleSwitch:Switch
+    private lateinit var pressDepthSwitch:Switch
+    private lateinit var darkRimSwitch:Switch
     private lateinit var body: LinearLayout
     private lateinit var screenScroll:ScrollView
     private lateinit var menu:LinearLayout
@@ -156,6 +163,13 @@ class MainActivity : Activity() {
         stepHaptics.isChecked=settings.stepHaptics
         batteryGlass.isChecked=settings.batteryGlass
         hudDuration.select(settings.hudDuration,animate)
+        compactSizeSwitch.isChecked=settings.compactSize
+        bodyRefractionSwitch.isChecked=settings.bodyRefraction
+        fluidMotionSwitch.isChecked=settings.fluidMotion
+        holdExpandSwitch.isChecked=settings.holdExpand
+        volumeTitleSwitch.isChecked=settings.volumeTitle
+        pressDepthSwitch.isChecked=settings.pressDepth
+        darkRimSwitch.isChecked=settings.darkRim
         barStyle.select(if(!settings.horizontalBar)0 else if(settings.portraitLandscape)2 else 1,animate)
         motion.select(settings.motion,animate)
         val y=if(special)settings.landscapeY else settings.height
@@ -363,7 +377,7 @@ class MainActivity : Activity() {
         val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(12),dp(12),dp(12),dp(17));background=shape(0xff151b27.toInt(),28,0xff2a3547.toInt())}
         header.addView(DepthEmblem(this,0),LinearLayout.LayoutParams(-1,dp(108)))
         header.addView(text("Make it yours",29f,Color.WHITE,true).apply{gravity=Gravity.CENTER;letterSpacing=-.035f})
-        header.addView(text("${tr("Public Beta")} 0.9.19  ·  s23_hype",12f,0xffa4b3cc.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
+        header.addView(text("${tr("Public Beta")} 0.9.20  ·  s23_hype",12f,0xffa4b3cc.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
         body.addView(header,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         hero=header
         menu=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -497,6 +511,23 @@ class MainActivity : Activity() {
         behavior.addView(mediaDuringCalls,LinearLayout.LayoutParams(-1,dp(52)))
         val callHint=text("Adds a separate Media slider to the expanded mixer when call volume is active.",12f,0xffaab7ca.toInt())
         behavior.addView(callHint)
+        val ios=section("Optional iOS refinements")
+        compactSizeSwitch=Switch(this).apply{text=tr("Compact panel dimensions");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(compactSize=checked))}}
+        ios.addView(compactSizeSwitch,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)});compactSizeSwitch.minHeight=dp(52)
+        bodyRefractionSwitch=Switch(this).apply{text=tr("Full-surface refraction");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(bodyRefraction=checked))}}
+        ios.addView(bodyRefractionSwitch,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)});bodyRefractionSwitch.minHeight=dp(52)
+        fluidMotionSwitch=Switch(this).apply{text=tr("Fluid iOS springs");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(fluidMotion=checked))}}
+        ios.addView(fluidMotionSwitch,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)});fluidMotionSwitch.minHeight=dp(52)
+        holdExpandSwitch=Switch(this).apply{text=tr("Hold thin bar to expand");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(holdExpand=checked))}}
+        ios.addView(holdExpandSwitch,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)});holdExpandSwitch.minHeight=dp(52)
+        volumeTitleSwitch=Switch(this).apply{text=tr("Volume label on expansion");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(volumeTitle=checked))}}
+        ios.addView(volumeTitleSwitch,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)});volumeTitleSwitch.minHeight=dp(52)
+        pressDepthSwitch=Switch(this).apply{text=tr("Hardware button depth effect");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(pressDepth=checked))}}
+        ios.addView(pressDepthSwitch,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)});pressDepthSwitch.minHeight=dp(52)
+        darkRimSwitch=Switch(this).apply{text=tr("Subtle dark border");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(darkRim=checked))}}
+        ios.addView(darkRimSwitch,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)});darkRimSwitch.minHeight=dp(52)
+        ios.addView(action("Enable all refinements"){update(settings.copy(compactSize=true,bodyRefraction=true,fluidMotion=true,holdExpand=true,volumeTitle=true,pressDepth=true,darkRim=true))},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
+        ios.addView(action("Disable all refinements"){update(settings.copy(compactSize=false,bodyRefraction=false,fluidMotion=false,holdExpand=false,volumeTitle=false,pressDepth=false,darkRim=false))},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         val animations=section("Animation style")
         motion=GlassChoice(this,listOf("Classic","Wave","Particles")){update(settings.copy(motion=it));preview.playDemo()}
         animations.addView(motion,LinearLayout.LayoutParams(-1,dp(48)))
@@ -518,7 +549,7 @@ class MainActivity : Activity() {
         apps.addView(chooseApps,LinearLayout.LayoutParams(-1,dp(44)))
         val about=section("About")
         about.addView(action("Language"){UiText.choose(this)},LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(8)})
-        about.addView(text("0.9.19 · ${tr("Public Beta")}",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        about.addView(text("0.9.20 · ${tr("Public Beta")}",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
         about.addView(action("Public Beta information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.reviewBeta()},LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
         about.addView(action("Telegram · @s23_hype"){WelcomeFlow.openChannel(this)},LinearLayout.LayoutParams(-1,dp(46)))
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
@@ -527,7 +558,7 @@ class MainActivity : Activity() {
         body.addView(footer,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(20)})
         pageGroups[1]=mutableListOf(appearance,volumeAppearance,presets,optics)
         pageGroups[2]=mutableListOf(colors,lighting)
-        pageGroups[3]=mutableListOf(position,behavior,animations)
+        pageGroups[3]=mutableListOf(position,behavior,ios,animations)
         pageGroups[4]=mutableListOf(visibility,apps)
         pageGroups[5]=mutableListOf(about)
         // Keep a single view instance for each setting; move call and cyan controls into their relevant menus.
@@ -794,8 +825,8 @@ private class PositionPreview(context:Context,private val interactive:Boolean=tr
         updatePreviewWallpaper()
         p.shader=wallpaper;p.alpha=255;c.drawRoundRect(phone,radius,radius,p);p.shader=null
         p.style=Paint.Style.STROKE;p.strokeWidth=resources.displayMetrics.density;p.color=0x45ffffff;c.drawRoundRect(phone,radius,radius,p);p.style=Paint.Style.FILL
-        val barW=if(settings.horizontalBar)w*.235f*lerpDemo((124f+20f*level)/170f,1f,expansion)*(1f+.065f*abs(stretch))*lerpDemo(.42f,1f,demoReveal) else w*(.025f+.118f*expansion)*(1f-.10f*abs(stretch))
-        val barH=if(settings.horizontalBar)h*.17f*lerpDemo((8f-2.6f*abs(stretch))/58f,1f,expansion)*lerpDemo(.46f,1f,demoReveal) else h*(.23f+.04f*abs(stretch))
+        val barW=if(settings.horizontalBar)w*.235f*(if(settings.compactSize)156f/170f else 1f)*lerpDemo((124f+20f*level)/170f,1f,expansion)*(1f+.065f*abs(stretch))*lerpDemo(.42f,1f,demoReveal) else w*(if(settings.compactSize).025f+.118f*expansion else .027f+.132f*expansion)*(1f-.10f*abs(stretch))
+        val barH=if(settings.horizontalBar)h*.17f*(if(settings.compactSize)52f/58f else 1f)*lerpDemo((8f-2.6f*abs(stretch))/58f,1f,expansion)*lerpDemo(.46f,1f,demoReveal) else h*((if(settings.compactSize).23f else .25f)+.04f*abs(stretch))
         val left=phone.left+w*.035f;val right=phone.right-barW-w*.035f
         val restX=left+(right-left)*side
         val x=if(settings.horizontalBar)lerpDemo(if(side>.75f)phone.right else if(side<.25f)phone.left-barW else restX,restX,demoReveal)else restX
@@ -805,7 +836,7 @@ private class PositionPreview(context:Context,private val interactive:Boolean=tr
             val unit=minOf(w/740f,h/360f)
             val slotW=230f*unit;val slotH=100f*unit
             val sx=phone.left+(w-slotW)*side;val sy=phone.top+(h-slotH)*vertical
-            ClassicLandscapeGeometry.shape(capsule,unit,slotH,level,expansion,demoReveal,stretch,0f,vertical)
+            ClassicLandscapeGeometry.shape(capsule,unit,slotH,level,expansion,demoReveal,stretch,0f,vertical,settings.compactSize)
             capsule.offset(sx,sy)
         }
         if(settings.horizontalBar){
@@ -820,7 +851,7 @@ private class PositionPreview(context:Context,private val interactive:Boolean=tr
             val iconColor=if(level*capsule.width()>capsule.height()*.54f)VolumePalette.filledIcon(settings,255)else VolumePalette.icon(settings,Color.WHITE)
             if(expansion>.35f){val q=((expansion-.35f)/.65f).coerceIn(0f,1f);val alpha=(255*q*q*(3f-2f*q)).toInt();speaker.draw(c,if(settings.portraitLandscape)capsule.left+capsule.width()*.19f else capsule.left+capsule.height()*.54f,capsule.centerY(),capsule.height()/58f*.84f,level,(iconColor and 0x00ffffff) or (alpha shl 24))}
             c.restoreToCount(save)
-            GlassMaterial.hudEdge(c,p,capsule,rad,255,resources.displayMetrics.density)
+            GlassMaterial.hudEdge(c,p,capsule,rad,255,resources.displayMetrics.density,settings,expansion)
             edgeGlow.rim(c,capsule,rad,true,demoReveal,expansion,level,abs(stretch).coerceIn(0f,1f))
             c.restoreToCount(phoneClip);return
         }
@@ -830,7 +861,7 @@ private class PositionPreview(context:Context,private val interactive:Boolean=tr
         clip.reset();clip.addRoundRect(capsule,barW/2,barW/2,Path.Direction.CW)
         val save=c.save();c.clipPath(clip);p.color=GlassMaterial.hudFill(settings,255,optical);c.drawPath(liquid.make(capsule,level,settings.motion),p)
         liquid.particles(c,capsule,level,settings.motion,1f);c.restoreToCount(save)
-        GlassMaterial.hudEdge(c,p,capsule,barW/2,255,resources.displayMetrics.density)
+        GlassMaterial.hudEdge(c,p,capsule,barW/2,255,resources.displayMetrics.density,settings,expansion)
         edgeGlow.rim(c,capsule,barW/2,false,1f,expansion,level,abs(stretch).coerceIn(0f,1f))
         if(expansion>.35f){
             val color=VolumePalette.filledIcon(settings,255)

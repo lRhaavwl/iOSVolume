@@ -1,4 +1,4 @@
-# iOSVolume — 0.9.19 Public Beta
+# iOSVolume — 0.9.20 Public Beta
 
 Experimental Samsung SystemUI LSPosed module by [s23_hype](https://t.me/s23_hype).
 
@@ -45,3 +45,5 @@ Remote playback capsules: supported Samsung dynamic media rows (including Spotif
 0.9.18: optional Classic horizontal landscape capsule with rotated portrait spring geometry, upright icons and optical sampling; existing landscape styles retained. Fix preview preference overwrite, always-full demo, mixer backdrop crop reuse, volume readback retry, remote store re-resolution, and incomplete handoff fallback. Device testing remains required.
 
 0.9.19: unified full/compact HUD optics and tint, continuous body refraction and subtle dark rim; smaller portrait and classic-horizontal capsules, translucent optical fill, hold-to-expand with Volume label, hardware press depth response, smoother spring motion, matching material previews. Optional themes and preferences remain intact. Screen sampling remains disabled while locked; shader and firmware validation required.
+
+0.9.20: seven independently optional iOS refinements (compact dimensions, full-body refraction, fluid springs, hold-to-expand, expansion title, hardware press depth, dark rim) under Layout & motion, all off by default. Enable/disable all changes only those flags. The shared thin/full material path remains a bug fix, including when refinements are disabled. Classic horizontal and stacked styles remain selectable. Title placement uses the available space above or below the HUD. Real-device rendering and interaction testing required.

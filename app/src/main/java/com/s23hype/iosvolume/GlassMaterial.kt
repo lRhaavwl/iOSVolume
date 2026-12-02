@@ -30,7 +30,8 @@ internal object GlassMaterial {
         p.color=Color.argb((opacity.coerceIn(0,255)*(if(theme==2).50f else .30f)).toInt(),240,244,250)
         c.drawRoundRect(r,rad,rad,p);p.style=Paint.Style.FILL
     }
-    fun hudEdge(c:Canvas,p:Paint,r:RectF,rad:Float,opacity:Int,density:Float){
+    fun hudEdge(c:Canvas,p:Paint,r:RectF,rad:Float,opacity:Int,density:Float,settings:VolumeSettings,expansion:Float){
+        if(!settings.darkRim){edge(c,p,r,rad,settings.sliderTheme,(opacity*expansion).toInt(),density);return}
         if(opacity<=0 || r.isEmpty)return
         p.shader=null;p.style=Paint.Style.STROKE;p.strokeWidth=.55f*density
         p.color=Color.argb((opacity.coerceIn(0,255)*.18f).toInt(),0,0,0)
@@ -46,7 +47,7 @@ internal object GlassMaterial {
         }
     }
     fun hudFill(settings:VolumeSettings,opacity:Int,optical:Boolean):Int=
-        VolumePalette.alpha(settings.fillColor,(opacity.coerceIn(0,255)*(if(optical).92f else 1f)).toInt())
+        VolumePalette.alpha(settings.fillColor,(opacity.coerceIn(0,255)*(if(optical && settings.bodyRefraction).86f else 1f)).toInt())
     fun track(c:Canvas,p:Paint,r:RectF,rad:Float,theme:Int,opacity:Int,density:Float){
         p.shader=null;p.style=Paint.Style.FILL
         p.color=Color.argb((opacity.coerceIn(0,255)*(if(theme==0).18f else if(theme==2).12f else .09f)).toInt(),245,248,255)
@@ -82,12 +83,12 @@ internal class LiquidMaterial(private val density:Float){
         val actualTint=if(volumeOptics)VolumePalette.tint(palette,tint)else tint
         // Refraction is still applied to the softened source; the glass rim stays sharp.
         val opticalSource=if(volumeOptics && blurGlass)softSource ?: source else source
-        if(volumeOptics && fast.draw(c,p,r,rad,opticalSource,opacity,actualTint,heavy,refraction,palette.reflectionPercent/100f,palette.rimPercent/100f,palette.depthPercent/100f,hud))return true
+        if(volumeOptics && fast.draw(c,p,r,rad,opticalSource,opacity,actualTint,heavy,refraction,palette.reflectionPercent/100f,palette.rimPercent/100f,palette.depthPercent/100f,hud,hud && palette.bodyRefraction,hud && palette.darkRim))return true
         val shader=lens ?: return false
         if(failed || source==null || !c.isHardwareAccelerated || r.width()<1f || r.height()<1f)return false
         return try{
             radii.fill(rad)
-            LiquidGlassShader.update(shader,r.left,r.top,r.width(),r.height(),radii,actualTint,if(volumeOptics){if(hud){val selected=if(heavy)tunedHeavy else tunedSoft;selected.copy(rim=selected.rim*.25f,reflection=selected.reflection*.65f)}else if(heavy)tunedHeavy else tunedSoft}else style,density,optical=if(volumeOptics)1f else 0f)
+            LiquidGlassShader.update(shader,r.left,r.top,r.width(),r.height(),radii,actualTint,if(volumeOptics){if(hud && palette.darkRim){val selected=if(heavy)tunedHeavy else tunedSoft;selected.copy(rim=selected.rim*.25f,reflection=selected.reflection*.65f)}else if(heavy)tunedHeavy else tunedSoft}else style,density,optical=if(volumeOptics)1f else 0f)
             shader.setInputShader("image",opticalSource)
             shader.setInputShader("softImage",opticalSource)
             shader.setFloatUniform("bodySoftness",0f)

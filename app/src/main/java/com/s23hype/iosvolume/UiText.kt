@@ -4,6 +4,16 @@ import android.app.LocaleManager
 import android.os.LocaleList
 internal object UiText {
     private val words=mapOf(
+        "Compact panel dimensions" to ("Компактный размер панели" to "حجم لوحة أصغر"),
+        "Full-surface refraction" to ("Преломление по всей поверхности" to "انكسار على كامل السطح"),
+        "Fluid iOS springs" to ("Плавная анимация iOS" to "حركات iOS سلسة"),
+        "Hold thin bar to expand" to ("Удержание тонкой шкалы для раскрытия" to "اضغط مطولاً لتوسيع الشريط"),
+        "Volume label on expansion" to ("Надпись при раскрытии" to "عنوان الصوت عند التوسيع"),
+        "Hardware button depth effect" to ("Эффект нажатия кнопок" to "تأثير عمق ضغط الأزرار"),
+        "Subtle dark border" to ("Тонкая тёмная рамка" to "حد داكن خفيف"),
+        "Optional iOS refinements" to ("Дополнительные улучшения iOS" to "تحسينات iOS اختيارية"),
+        "Enable all refinements" to ("Включить все улучшения" to "تفعيل جميع التحسينات"),
+        "Disable all refinements" to ("Отключить все улучшения" to "تعطيل جميع التحسينات"),
         "Volume" to ("Громкость" to "الصوت"),
         "Classic horizontal" to ("Классический горизонтальный" to "أفقي كلاسيكي"),
         "Classic horizontal rotates the portrait capsule motion. Horizontal styles apply only in landscape." to ("Классический горизонтальный стиль поворачивает анимацию вертикальной капсулы. Горизонтальные стили действуют только в альбомном режиме." to "يدير النمط الأفقي الكلاسيكي حركة الكبسولة العمودية. تعمل الأنماط الأفقية في الوضع العرضي فقط."),
